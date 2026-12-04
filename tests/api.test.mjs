@@ -62,6 +62,19 @@ class Client {
   }
 }
 
+async function lastCode(email) {
+  const list = await (await fetch(MOCK + '/__emails?to=' + encodeURIComponent(email))).json();
+  const m = list.length && /(\d{6})/.exec(list[list.length - 1].subject);
+  return m ? m[1] : null;
+}
+async function signin(c, email, extra = {}) {
+  let r = await c.post('auth/request-code', { email });
+  if (r.status !== 200) return r;
+  const code = await lastCode(email.toLowerCase());
+  r = await c.post('auth/verify', { email, code });
+  if (r.status === 200 && r.data.signupRequired) r = await c.post('auth/verify', { email, code, adult: true, terms: true, ...extra });
+  return r;
+}
 const rnd = () => Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2) + 'abcdefgh';
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082', 'hex');
 
@@ -74,32 +87,52 @@ async function main() {
   check('session signed out', r.status === 200 && r.data.signedIn === false, r);
   r = await anon.get('state');
   check('state requires auth', r.status === 401, r);
-  r = await anon.post('auth/signup', { name: 'X', email: 'bad', password: 'password1', adult: true, terms: true });
-  check('signup rejects bad email', r.status === 400, r);
-  r = await anon.post('auth/signup', { name: 'X', email: `x${run}@example.test`, password: 'short', adult: true, terms: true });
-  check('signup rejects short password', r.status === 400, r);
-  r = await anon.post('auth/signup', { name: '', email: `x${run}@example.test`, password: 'password1', adult: true, terms: true });
-  check('signup requires name', r.status === 400, r);
-  r = await anon.post('auth/signup', { name: 'X', email: `x${run}@example.test`, password: 'password1', adult: false, terms: true });
-  check('signup requires 18+', r.status === 400, r);
-  r = await anon.post('auth/signup', { name: 'X', email: `x${run}@example.test`, password: 'password1', adult: true, terms: true }, { origin: 'https://evil.example' });
+  r = await anon.post('auth/request-code', { email: 'bad' });
+  check('code rejects bad email', r.status === 400, r);
+  r = await anon.post('auth/request-code', { email: `x${run}@example.test` }, { origin: 'https://evil.example' });
   check('cross-origin POST rejected', r.status === 403, r);
-  r = await anon.req('POST', 'auth/login', 'email=a', { 'content-type': 'application/x-www-form-urlencoded' });
+  r = await anon.req('POST', 'auth/verify', 'email=a', { 'content-type': 'application/x-www-form-urlencoded' });
   check('non-JSON POST rejected', r.status === 415, r);
+  r = await anon.post('auth/request-code', { email: `refuse${run}@example.test` });
+  check('provider refusal surfaces', r.status === 502 && r.data.error.code === 'email_refused', r);
+  const xe = `x${run}@example.test`;
+  r = await anon.post('auth/request-code', { email: xe });
+  check('code sent', r.status === 200, r);
+  r = await anon.post('auth/request-code', { email: xe });
+  check('resend cooldown', r.status === 429, r);
+  const xc = await lastCode(xe);
+  check('email contains code', /^\d{6}$/.test(xc || ''), xc);
+  r = await anon.post('auth/verify', { email: xe, code: '12345' });
+  check('short code rejected', r.status === 400, r);
+  const wrong = xc === '000000' ? '111111' : '000000';
+  r = await anon.post('auth/verify', { email: xe, code: wrong });
+  check('wrong code rejected', r.status === 400 && r.data.error.code === 'invalid_code', r);
+  r = await anon.post('auth/verify', { email: xe, code: xc });
+  check('new email needs name', r.status === 200 && r.data.signupRequired === true && !anon.cookie, r);
+  r = await anon.post('auth/verify', { email: xe, code: xc, name: 'X', adult: false, terms: true });
+  check('signup requires 18+', r.status === 400, r);
+  r = await anon.post('auth/verify', { email: xe, code: xc, name: '', adult: true, terms: true });
+  check('signup requires name', r.status === 200 && r.data.signupRequired === true, r);
+  for (let i = 0; i < 4; i++) await anon.post('auth/verify', { email: xe, code: wrong });
+  r = await anon.post('auth/verify', { email: xe, code: xc, name: 'X', adult: true, terms: true });
+  check('locked after 5 wrong tries', r.status === 400 && r.data.error.code === 'too_many_attempts', r);
   r = await anon.get('nope');
   check('unknown route 404', r.status === 404, r);
 
   // --- creator A
   const A = new Client('A');
   const aEmail = `creator${run}@example.test`;
-  r = await A.post('auth/signup', { name: 'Ava Creator', email: aEmail.toUpperCase(), password: 'correct horse', adult: true, terms: true, role: 'collected' });
+  r = await signin(A, aEmail.toUpperCase(), { name: 'Ava Creator', role: 'collected' });
   check('A signup', r.status === 200 && r.data.state && r.data.state.me.email === aEmail, r);
   check('A has session cookie', !!A.cookie);
   check('A role collected', r.data.state.prefs.role === 'collected', r.data.state.prefs);
   check('samples visible', r.data.state.profiles.filter((p) => p.sample).length === 6, r.data.state.profiles.length);
   const aId = r.data.state.me.id;
-  r = await anon.post('auth/signup', { name: 'Dup', email: aEmail, password: 'password1', adult: true, terms: true });
-  check('duplicate email 409', r.status === 409, r);
+  const A2 = new Client('A2');
+  r = await signin(A2, aEmail, { name: 'Dup' });
+  check('existing email signs into same account', r.status === 200 && r.data.state.me.id === r.data.state.me.id && r.data.state.me.name === 'Ava Creator', r.data && r.data.state && r.data.state.me);
+  r = await A2.post('auth/verify', { email: aEmail, code: await lastCode(aEmail) });
+  check('code is single-use', r.status === 400, r);
 
   // --- uploads
   const p1 = `u/${aId}/${rnd()}.png`;
@@ -161,7 +194,7 @@ async function main() {
 
   // --- collector B
   const B = new Client('B');
-  r = await B.post('auth/signup', { name: 'Ben Collector', email: `collector${run}@example.test`, password: 'password b', adult: true, terms: true, role: 'collector' });
+  r = await signin(B, `collector${run}@example.test`, { name: 'Ben Collector', role: 'collector' });
   check('B signup', r.status === 200, r);
   const bId = r.data.state.me.id;
   let bView = r.data.state.profiles.find((p) => p.id === aId);
@@ -289,8 +322,7 @@ async function main() {
   r = await B.get('admin/reports');
   check('non-admin blocked from admin', r.status === 403, r);
   const Adm = new Client('admin');
-  r = await Adm.post('auth/signup', { name: 'Admin', email: 'admin@example.test', password: 'admin pass 1', adult: true, terms: true });
-  if (r.status === 409) r = await Adm.post('auth/login', { email: 'admin@example.test', password: 'admin pass 1' });
+  r = await signin(Adm, 'admin@example.test', { name: 'Admin' });
   check('admin signed in', r.status === 200 && r.data.state.me.isAdmin === true, r.status);
   r = await Adm.get('admin/reports');
   const rep = r.data && r.data.reports.find((x) => x.target === aId);
@@ -323,42 +355,37 @@ async function main() {
   check('logout', r.status === 200 && !A.cookie, r);
   r = await A.get('state');
   check('logged out state 401', r.status === 401, r);
-  r = await A.post('auth/login', { email: aEmail, password: 'wrong password' });
-  check('wrong password 401', r.status === 401, r);
-  r = await A.post('auth/login', { email: aEmail, password: 'correct horse' });
-  check('login works', r.status === 200 && r.data.state.me.id === aId, r.status);
-  r = await A.post('account/password', { current: 'nope', next: 'new password 2' });
-  check('password change needs current', r.status === 401, r);
-  r = await A.post('account/password', { current: 'correct horse', next: 'new password 2' });
-  check('password changed', r.status === 200, r);
+  r = await signin(A, aEmail);
+  check('sign back in with code', r.status === 200 && r.data.state.me.id === aId, r.status);
 
   // --- banned accounts
   const C = new Client('C');
-  r = await C.post('auth/signup', { name: 'Spammer', email: `spam${run}@example.test`, password: 'spam spam 1', adult: true, terms: true });
+  r = await signin(C, `spam${run}@example.test`, { name: 'Spammer' });
   const cId = r.data.state.me.id;
   r = await Adm.post('admin/action', { action: 'ban', uid: cId });
   check('admin bans C', r.status === 200, r);
   r = await C.get('state');
   check('banned session dropped', r.status === 401 || r.status === 403, r);
-  r = await C.post('auth/login', { email: `spam${run}@example.test`, password: 'spam spam 1' });
+  r = await signin(C, `spam${run}@example.test`);
   check('banned cannot log in', r.status === 403, r);
 
   // --- rate limiting
   let limited = false;
-  for (let i = 0; i < 12; i++) {
-    const t = await anon.post('auth/login', { email: `nobody${run}@example.test`, password: 'whatever1' });
-    if (t.status === 429) {
-      limited = true;
-      break;
-    }
+  for (let i = 0; i < 8; i++) {
+    const t = await anon.post('auth/request-code', { email: `nobody${i}${run}@example.test` });
+    if (t.status === 429) { limited = true; break; }
+  }
+  for (let i = 0; i < 25 && !limited; i++) {
+    const t = await anon.post('auth/request-code', { email: `flood${i}${run}@example.test` });
+    if (t.status === 429) limited = true;
   }
   check('login attempts rate limited', limited);
 
   // --- account deletion
   const statsBefore = await (await fetch(MOCK + '/__stats')).json();
-  r = await A.post('account/delete', { password: 'wrong' });
-  check('delete needs password', r.status === 401, r);
-  r = await A.post('account/delete', { password: 'new password 2' });
+  r = await A.post('account/delete', { confirm: 'yes' });
+  check('delete needs DELETE', r.status === 400, r);
+  r = await A.post('account/delete', { confirm: 'DELETE' });
   check('A deleted', r.status === 200, r);
   const statsAfter = await (await fetch(MOCK + '/__stats')).json();
   check('A blobs removed', !statsAfter.pathnames.some((p) => p.startsWith(`u/${aId}/`)), { before: statsBefore.pathnames.length, after: statsAfter.pathnames });

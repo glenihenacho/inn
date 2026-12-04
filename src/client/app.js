@@ -687,7 +687,7 @@ ${tags.length ? `<span class="lab">Interest</span><div class="wrap">${tags.map(x
   }
   function chooseRole(v) {
     if (v !== 'collector' && v !== 'collected') return;
-    if (!S.uid) { go('auth', {mode: 'signup', role: v}); return; }
+    if (!S.uid) { go('auth', {role: v}); return; }
     setPrefs({role: v}); hist.length = 0;
     if (v === 'collected') show(hasProfile() ? 'cme' : 'setup'); else show('feed', {tab: 'explore'});
   }
@@ -726,28 +726,17 @@ ${tags.length ? `<span class="lab">Interest</span><div class="wrap">${tags.map(x
     openSheet(() => {
       const it = (act, icon, a, b) => `<button class="li" data-act="${act}">${ic(icon)}<span class="t"><span class="a">${a}</span>${b ? `<span class="b">${b}</span>` : ''}</span></button>`;
       const bl = [...S.blocked];
-      return `<div class="grab"></div><h3>Account</h3><p class="sm mut" style="margin-top:-8px">${esc(S.me ? S.me.name : '')}${S.me && S.me.email ? ' · ' + esc(S.me.email) : ''}</p><div class="menu">${it('pwopen', 'key', 'Change password')}${it('signout', 'out', 'Sign out')}${it('delopen', 'trash', 'Delete account', 'Removes your profile, posts and messages')}</div>${bl.length ? `<span class="lab">Blocked</span><div class="menu">${bl.map(id => `<div class="li"><span class="th t40"><span class="ini">${initials(nameOf(id))}</span></span><span class="t"><span class="a">${esc(nameOf(id))}</span></span><button class="sc" data-act="unblock" data-uid="${esc(id)}">Unblock</button></div>`).join('')}</div>` : ''}<p class="fine"><a href="/terms" target="_blank" rel="noopener">Terms</a> · <a href="/privacy" target="_blank" rel="noopener">Privacy</a></p>`;
+      return `<div class="grab"></div><h3>Account</h3><p class="sm mut" style="margin-top:-8px">${esc(S.me ? S.me.name : '')}${S.me && S.me.email ? ' · ' + esc(S.me.email) : ''}</p><div class="menu">${it('signout', 'out', 'Sign out')}${it('delopen', 'trash', 'Delete account', 'Removes your profile, posts and messages')}</div>${bl.length ? `<span class="lab">Blocked</span><div class="menu">${bl.map(id => `<div class="li"><span class="th t40"><span class="ini">${initials(nameOf(id))}</span></span><span class="t"><span class="a">${esc(nameOf(id))}</span></span><button class="sc" data-act="unblock" data-uid="${esc(id)}">Unblock</button></div>`).join('')}</div>` : ''}<p class="fine"><a href="/terms" target="_blank" rel="noopener">Terms</a> · <a href="/privacy" target="_blank" rel="noopener">Privacy</a></p>`;
     }, true);
   }
-  function openPassword() {
-    openSheet(() => `<div class="grab"></div><h3>Change password</h3><form id="pf" class="col" novalidate><label class="fld" for="pcur">Current password<input id="pcur" type="password" autocomplete="current-password"></label><label class="fld" for="pnew">New password<input id="pnew" type="password" autocomplete="new-password" minlength="8" placeholder="At least 8 characters"></label><p class="err" id="perr" role="alert"></p><button class="btn pri wide" type="submit" id="psave">Save password</button></form><button class="btn gh wide" data-act="close">Cancel</button>`, false, el => {
-      el.querySelector('#pf').addEventListener('submit', async e => {
-        e.preventDefault();
-        const btn = el.querySelector('#psave'), cur0 = el.querySelector('#pcur').value, nx = el.querySelector('#pnew').value;
-        if (nx.length < 8) { el.querySelector('#perr').textContent = 'Use a new password with at least 8 characters.'; return; }
-        btn.disabled = true;
-        try { await api('POST', 'account/password', {current: cur0, next: nx}); closeSheet(); toast('Password changed'); }
-        catch (err) { el.querySelector('#perr').textContent = err.message; btn.disabled = false; }
-      });
-    });
-  }
   function openDelete() {
-    openSheet(() => `<div class="grab"></div><h3>Delete your account?</h3><p class="mut">This permanently removes your profile, photos, videos, messages and collection. It can’t be undone.</p><form id="df" class="col" novalidate><label class="fld" for="dpw">Enter your password to confirm<input id="dpw" type="password" autocomplete="current-password"></label><p class="err" id="derr2" role="alert"></p><button class="btn wide" style="background:var(--hi);color:#fff" type="submit" id="dgo">Delete account</button></form><button class="btn gh wide" data-act="close">Cancel</button>`, false, el => {
+    openSheet(() => `<div class="grab"></div><h3>Delete your account?</h3><p class="mut">This permanently removes your profile, photos, videos, messages and collection. It can’t be undone.</p><form id="df" class="col" novalidate><label class="fld" for="dconf">Type DELETE to confirm<input id="dconf" autocomplete="off" autocapitalize="characters" spellcheck="false"></label><p class="err" id="derr2" role="alert"></p><button class="btn wide" style="background:var(--hi);color:#fff" type="submit" id="dgo">Delete account</button></form><button class="btn gh wide" data-act="close">Cancel</button>`, false, el => {
       el.querySelector('#df').addEventListener('submit', async e => {
         e.preventDefault();
-        const btn = el.querySelector('#dgo');
+        const btn = el.querySelector('#dgo'), v = el.querySelector('#dconf').value.trim();
+        if (v !== 'DELETE') { el.querySelector('#derr2').textContent = 'Type DELETE in capitals to confirm.'; return; }
         btn.disabled = true;
-        try { await api('POST', 'account/delete', {password: el.querySelector('#dpw').value}); closeSheet(); signedOut('Your account was deleted.'); }
+        try { await api('POST', 'account/delete', {confirm: 'DELETE'}); closeSheet(); signedOut('Your account was deleted.'); }
         catch (err) { el.querySelector('#derr2').textContent = err.message; btn.disabled = false; }
       });
     });
@@ -770,40 +759,71 @@ ${S.uid ? '<p class="fine">You can switch sides any time from Me.</p>' : `<p cla
   };
 
   V.auth = (el, prm) => {
-    const signup = prm.mode !== 'login';
-    el.innerHTML = `<div class="hd bk"><button class="ib" data-act="back" aria-label="Back">${ic('back')}</button><h1>${signup ? 'Create your account' : 'Sign in'}</h1></div>
-<form class="scr form" id="af" novalidate><section>
-${signup ? `<p class="sm mut">${prm.role === 'collected' ? 'Next, you’ll set up your profile.' : 'Collecting people is always free.'}</p><label class="fld" for="a-name">Your name<input id="a-name" maxlength="40" autocomplete="name" required></label>` : ''}
-<label class="fld" for="a-email">Email<input id="a-email" type="email" autocomplete="email" inputmode="email" autocapitalize="off" spellcheck="false" maxlength="254" required></label>
-<label class="fld" for="a-pw">Password<input id="a-pw" type="password" autocomplete="${signup ? 'new-password' : 'current-password'}" ${signup ? 'minlength="8" placeholder="At least 8 characters"' : ''} maxlength="200" required></label>
-${signup ? `<label class="chk" for="a-adult"><input type="checkbox" id="a-adult"><span>I’m 18 or older and I agree to the <a href="/terms" target="_blank" rel="noopener">Terms</a> and <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</span></label>` : ''}
-</section><p class="err" id="aerr" role="alert"></p></form>
-<div class="foot col" style="gap:4px"><button class="btn pri wide" type="submit" form="af" id="asub">${signup ? 'Create account' : 'Sign in'}</button><button class="btn gh wide" data-act="authswitch" data-v="${signup ? 'login' : 'signup'}" data-r="${esc(prm.role || '')}">${signup ? 'Already have an account? Sign in' : 'New here? Create an account'}</button></div>`;
+    const st = {step: 'email', email: '', code: '', busy: false, sentAt: 0};
+    const LEGAL = 'I’m 18 or older and I agree to the <a href="/terms" target="_blank" rel="noopener">Terms</a> and <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.';
+    const render = () => {
+      const title = st.step === 'name' ? 'Create your account' : 'Sign in or sign up';
+      const body = st.step === 'email'
+        ? `<p class="sm mut">Enter your email and we’ll send you a 6-digit code. No password needed.</p><label class="fld" for="a-email">Email<input id="a-email" type="email" autocomplete="email" inputmode="email" autocapitalize="off" spellcheck="false" maxlength="254" value="${esc(st.email)}"></label>`
+        : st.step === 'code'
+          ? `<p class="sm mut">We sent a code to <b style="color:var(--ink)">${esc(st.email)}</b>. It expires in 10 minutes.</p><label class="fld" for="a-code">6-digit code<input id="a-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]*" placeholder="123456" value="${esc(st.code)}"></label><div class="wrap"><button type="button" class="lk2" data-s="resend">Send a new code</button><button type="button" class="lk2" data-s="change">Use a different email</button></div>`
+          : `<p class="sm mut">${prm.role === 'collected' ? 'Last step. Next, you’ll set up your profile.' : 'Last step. Collecting people is always free.'}</p><label class="fld" for="a-name">Your name<input id="a-name" maxlength="40" autocomplete="name"></label><label class="chk" for="a-adult"><input type="checkbox" id="a-adult"><span>${LEGAL}</span></label>`;
+      const label = st.step === 'email' ? 'Send code' : st.step === 'code' ? 'Continue' : 'Create account';
+      el.innerHTML = `<div class="hd bk"><button class="ib" data-act="back" aria-label="Back">${ic('back')}</button><h1>${title}</h1></div>
+<form class="scr form" id="af" novalidate><section>${body}</section><p class="err" id="aerr" role="alert"></p></form>
+<div class="foot"><button class="btn pri wide" type="submit" form="af" id="asub">${label}</button></div>`;
+      const f = el.querySelector(st.step === 'email' ? '#a-email' : st.step === 'code' ? '#a-code' : '#a-name');
+      setTimeout(() => { if (f && f.isConnected) f.focus(); }, 60);
+    };
     const $ = s => el.querySelector(s);
-    setTimeout(() => { const f = $(signup ? '#a-name' : '#a-email'); if (f) f.focus(); }, 60);
-    $('#af').addEventListener('submit', async e => {
-      e.preventDefault();
-      const err = $('#aerr'), btn = $('#asub');
-      const email = $('#a-email').value.trim(), pw = $('#a-pw').value;
-      const name = signup ? $('#a-name').value.trim() : '';
-      const errs = [];
-      if (signup && !name) errs.push('Add your name.');
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errs.push('Enter a valid email address.');
-      if (signup ? pw.length < 8 : !pw) errs.push(signup ? 'Use a password with at least 8 characters.' : 'Enter your password.');
-      if (signup && !$('#a-adult').checked) errs.push('Confirm you’re 18 or older and agree to the Terms.');
-      err.textContent = errs.join(' ');
-      if (errs.length) return;
-      btn.disabled = true; btn.textContent = signup ? 'Creating account…' : 'Signing in…';
+    const setErr = m => { const e = $('#aerr'); if (e) e.textContent = m || ''; };
+    const busy = (on, text) => { st.busy = on; const b = $('#asub'); if (b) { b.disabled = on; if (text) b.textContent = text; } };
+    const sendCode = async () => {
+      busy(true, 'Sending…');
+      try { await api('POST', 'auth/request-code', {email: st.email}); st.busy = false; st.step = 'code'; st.code = ''; st.sentAt = now(); render(); toast('Code sent. Check your email.'); }
+      catch (x) { busy(false, st.step === 'email' ? 'Send code' : 'Continue'); setErr(x.message); }
+    };
+    const verify = async extra => {
+      busy(true, extra ? 'Creating account…' : 'Checking…');
       try {
-        const r = signup
-          ? await api('POST', 'auth/signup', {name, email, password: pw, adult: true, terms: true, role: prm.role || null})
-          : await api('POST', 'auth/login', {email, password: pw});
+        const r = await api('POST', 'auth/verify', {email: st.email, code: st.code, role: prm.role || null, ...(extra || {})});
+        if (r.signupRequired) { st.busy = false; st.step = 'name'; render(); return; }
         applyState(r.state, true);
-        enterApp(signup ? prm.role : null);
+        enterApp(extra ? prm.role : null);
       } catch (x) {
-        err.textContent = x.message; btn.disabled = false; btn.textContent = signup ? 'Create account' : 'Sign in';
+        if (x.code === 'code_expired' || x.code === 'too_many_attempts') { st.busy = false; st.step = 'code'; st.code = ''; render(); }
+        busy(false, extra ? 'Create account' : 'Continue'); setErr(x.message);
+      }
+    };
+    el.addEventListener('click', e => {
+      const t = e.target.closest('[data-s]');
+      if (!t || st.busy) return;
+      if (t.dataset.s === 'change') { st.step = 'email'; render(); }
+      else if (t.dataset.s === 'resend') { if (now() - st.sentAt < 30000) { setErr('Wait 30 seconds before asking for another code.'); return; } sendCode(); }
+    });
+    el.addEventListener('submit', e => {
+      e.preventDefault();
+      if (st.busy) return;
+      setErr('');
+      if (st.step === 'email') {
+        st.email = $('#a-email').value.trim().toLowerCase();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(st.email)) return setErr('Enter a valid email address.');
+        sendCode();
+      } else if (st.step === 'code') {
+        st.code = $('#a-code').value.replace(/\D/g, '');
+        if (st.code.length !== 6) return setErr('Enter the 6-digit code from the email.');
+        verify();
+      } else {
+        const name = $('#a-name').value.trim();
+        if (!name) return setErr('Add your name.');
+        if (!$('#a-adult').checked) return setErr('Confirm you’re 18 or older and agree to the Terms.');
+        verify({name, adult: true, terms: true});
       }
     });
+    el.addEventListener('input', e => {
+      if (e.target.id === 'a-code' && e.target.value.replace(/\D/g, '').length === 6 && !st.busy) { st.code = e.target.value.replace(/\D/g, ''); verify(); }
+    });
+    render();
     return {};
   };
 
@@ -1333,15 +1353,13 @@ ${pickerControls('ufile')}
     avail: () => toggleAvail(),
     withdraw: () => { if (cur && cur.api.withdraw) cur.api.withdraw(); },
     welcome: () => { hist.length = 0; show('welcome'); },
-    signin: () => go('auth', {mode: 'login'}),
-    authswitch: t => { const prm = {mode: t.dataset.v, role: t.dataset.r || null}; if (cur && cur.name === 'auth') { cur.params = prm; show('auth', prm); } else go('auth', prm); },
+    signin: () => go('auth', {}),
     person: t => openPerson(t.dataset.uid),
     report: t => openReport(t.dataset.uid),
     block: t => openBlock(t.dataset.uid),
     doblock: t => doBlock(t.dataset.uid),
     unblock: async t => { const name = nameOf(t.dataset.uid); if (await mutate('blocks', {uid: t.dataset.uid, on: false})) toast(`Unblocked ${name}`); },
     account: () => openAccount(),
-    pwopen: () => openPassword(),
     delopen: () => openDelete(),
     signout: () => signOut(),
     admact: t => { if (cur && cur.api.act) cur.api.act(t); },

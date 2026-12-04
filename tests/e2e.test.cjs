@@ -16,8 +16,8 @@ let steps = 0;
 function watch(page, label) {
   page.on('pageerror', (e) => problems.push(`[${label}] page error: ${e.message}`));
   page.on('console', (m) => {
-    // 401s are expected when a test signs in with a wrong password; the UI shows its own message.
-    if (m.type() === 'error' && !/status of 401/.test(m.text())) problems.push(`[${label}] console error: ${m.text()}`);
+    // 400/401s are expected when a test enters a wrong code; the UI shows its own message.
+    if (m.type() === 'error' && !/status of 400/.test(m.text())) problems.push(`[${label}] console error: ${m.text()}`);
   });
   page.on('response', (r) => {
     const u = r.url();
@@ -46,16 +46,35 @@ async function tab(page, v) {
 }
 const shot = (page, name) => page.screenshot({ path: path.join(SHOTS, name + '.png') });
 
-async function signup(page, role, name, email, password) {
+async function lastCode(email) {
+  for (let i = 0; i < 20; i++) {
+    const list = await (await fetch(MOCK + '/__emails?to=' + encodeURIComponent(email))).json();
+    if (list.length) return /(\d{6})/.exec(list[list.length - 1].subject)[1];
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error('no code email for ' + email);
+}
+// Email + one-time code. Name and the 18+ box are only asked for new accounts.
+async function codeSignIn(page, email, name) {
+  await page.locator('#a-email').fill(email);
+  await page.locator('#asub').click();
+  await page.locator('#a-code').waitFor();
+  const before = (await (await fetch(MOCK + '/__emails?to=' + encodeURIComponent(email))).json()).length;
+  if (!before) throw new Error('code email not sent');
+  await page.locator('#a-code').fill(await lastCode(email));
+  if (name) {
+    await page.locator('#a-name').waitFor();
+    await page.locator('#a-name').fill(name);
+    await page.locator('#asub').click();
+    await page.locator('#aerr').filter({ hasText: /18 or older/ }).waitFor();
+    await page.locator('#a-adult').check();
+    await page.locator('#asub').click();
+  }
+}
+async function signup(page, role, name, email) {
   await page.goto(BASE);
   await page.locator(role === 'collected' ? 'button.choice.b' : 'button.choice.a').click();
-  await page.locator('#a-name').fill(name);
-  await page.locator('#a-email').fill(email);
-  await page.locator('#a-pw').fill(password);
-  await page.locator('#asub').click();
-  await page.locator('#aerr').filter({ hasText: /18 or older/ }).waitFor();
-  await page.locator('#a-adult').check();
-  await page.locator('#asub').click();
+  await codeSignIn(page, email, name);
 }
 
 (async () => {
@@ -92,7 +111,7 @@ async function signup(page, role, name, email, password) {
     });
 
     await step('creator signs up (18+ required) and lands on setup', async () => {
-      await signup(A, 'collected', 'Ava Creator', `ava${run}@example.test`, 'ava password 1');
+      await signup(A, 'collected', 'Ava Creator', `ava${run}@example.test`);
       await A.locator('h1', { hasText: 'Set up your profile' }).waitFor();
     });
 
@@ -159,7 +178,7 @@ async function signup(page, role, name, email, password) {
     });
 
     await step('collector signs up and sees the creator first in the feed', async () => {
-      await signup(B, 'collector', 'Ben Collector', `ben${run}@example.test`, 'ben password 1');
+      await signup(B, 'collector', 'Ben Collector', `ben${run}@example.test`);
       await B.locator('.feed .slide').first().waitFor();
       const first = B.locator('.feed .slide').first();
       await first.locator('.nm', { hasText: aName }).waitFor();
@@ -331,15 +350,12 @@ async function signup(page, role, name, email, password) {
       await M.goto(BASE);
       await M.locator('[data-act="signin"]').click();
       await M.locator('#a-email').fill('admin@example.test');
-      await M.locator('#a-pw').fill('admin pass 1');
       await M.locator('#asub').click();
-      await M.locator('#aerr:not(:empty), nav.tabs, button.choice.a').first().waitFor();
-      const err = (await M.locator('#aerr').count()) ? await M.locator('#aerr').textContent() : '';
-      if (err && /match/.test(err)) {
-        await M.locator('[data-act="authswitch"]').click();
+      await M.locator('#a-code').waitFor();
+      await M.locator('#a-code').fill(await lastCode('admin@example.test'));
+      await M.locator('#a-name, nav.tabs, button.choice.a').first().waitFor();
+      if (await M.locator('#a-name').count()) {
         await M.locator('#a-name').fill('Admin');
-        await M.locator('#a-email').fill('admin@example.test');
-        await M.locator('#a-pw').fill('admin pass 1');
         await M.locator('#a-adult').check();
         await M.locator('#asub').click();
       }
@@ -409,11 +425,12 @@ async function signup(page, role, name, email, password) {
       await B.reload();
       await B.locator('[data-act="signin"]').click();
       await B.locator('#a-email').fill(`ben${run}@example.test`);
-      await B.locator('#a-pw').fill('wrong password');
       await B.locator('#asub').click();
-      await B.locator('#aerr', { hasText: 'don’t match' }).waitFor();
-      await B.locator('#a-pw').fill('ben password 1');
-      await B.locator('#asub').click();
+      await B.locator('#a-code').waitFor();
+      await B.waitForTimeout(400);
+      await B.locator('#a-code').fill('000000');
+      await B.locator('#aerr', { hasText: 'isn’t right' }).waitFor();
+      await B.locator('#a-code').fill(await lastCode(`ben${run}@example.test`));
       await B.locator('.feed .slide').first().waitFor();
       await tab(B, 'me');
       await B.locator('.rowb', { hasText: '$8.00' }).waitFor();
@@ -438,7 +455,7 @@ async function signup(page, role, name, email, password) {
       await B.locator('[data-act="more"]').first().click();
       await B.locator('.sheet [data-act="account"]').click();
       await B.locator('.sheet [data-act="delopen"]').click();
-      await B.locator('#dpw').fill('ben password 1');
+      await B.locator('#dconf').fill('DELETE');
       await B.locator('#dgo').click();
       await toast(B, /deleted/);
       await B.locator('h1.brand').waitFor();

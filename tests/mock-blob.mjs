@@ -12,6 +12,7 @@ const KEYS = [
   'vercel-blob-cache-control-max-age', 'vercel-blob-callback-token-payload', 'vercel-blob-callback-url',
   'vercel-blob-if-match', 'vercel-blob-maximum-size-in-bytes', 'vercel-blob-ttl-days', 'vercel-blob-valid-until',
 ];
+const emails = [];
 const blobs = new Map(); // pathname -> { body, contentType, uploadedAt, etag }
 const SECRET = 'mock-store-signing-secret';
 // Like the real service: the per-token signing key is derived from the store secret, so no state is kept.
@@ -104,8 +105,20 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'content-type': b.contentType, ...cors });
       return res.end(b.body);
     }
+    if (url.pathname === '/emails' && req.method === 'POST') {
+      if (!/^Bearer re_test_/.test(req.headers.authorization || '')) return fail(res, 401, 'unauthorized', 'bad key');
+      const body = JSON.parse((await readBody(req)).toString() || '{}');
+      if ((body.to || []).some((t) => /refuse/.test(t))) return send(res, 403, { statusCode: 403, message: 'You can only send testing emails to your own email address' });
+      emails.push({ to: body.to, subject: body.subject, text: body.text, at: Date.now() });
+      return send(res, 200, { id: 'em_' + emails.length });
+    }
+    if (url.pathname === '/__emails') {
+      const to = url.searchParams.get('to');
+      return send(res, 200, emails.filter((e) => !to || e.to.includes(to)));
+    }
     if (url.pathname === '/__reset') {
       blobs.clear();
+      emails.length = 0;
       return send(res, 200, { ok: true });
     }
     if (url.pathname === '/api/blob/signed-token' && req.method === 'POST') {

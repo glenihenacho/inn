@@ -200,7 +200,20 @@ async function seedSamples(c) {
   }
 }
 
-const MIGRATIONS = [{ v: 1, sql: V1, seed: seedSamples }];
+const V2 = `
+create table if not exists login_codes (
+  email text primary key,
+  code_hash text not null,
+  expires_at timestamptz not null,
+  attempts int not null default 0,
+  created_at timestamptz not null default now()
+);
+`;
+
+const MIGRATIONS = [
+  { v: 1, sql: V1, seed: seedSamples },
+  { v: 2, sql: V2 },
+];
 const LATEST = MIGRATIONS[MIGRATIONS.length - 1].v;
 
 let ready = null;

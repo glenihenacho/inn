@@ -1,10 +1,10 @@
+import crypto from 'node:crypto';
 import { q, tx, hasDatabase } from './db.js';
+import { sendLoginCode, emailConfigured } from './email.js';
 import { ensureSchema } from './schema.js';
 import { HttpError, bad, json, readJson, checkOrigin, clientIp, background } from './http.js';
 import {
   newId,
-  hashPassword,
-  verifyPassword,
   createSession,
   destroySession,
   clearCookieHeader,
@@ -126,12 +126,12 @@ const route = (method, path, fn, opts = {}) => {
 };
 
 route('GET', 'session', async (req) => {
-  if (!hasDatabase()) return json({ setupRequired: true, storage: storageConfigured() });
+  if (!hasDatabase()) return json({ setupRequired: true, storage: storageConfigured(), email: emailConfigured() });
   await ensureSchema();
   const s = await sessionUser(req);
   if (!s.user) {
     const headers = s.stale || s.banned ? { 'set-cookie': clearCookieHeader(req) } : {};
-    return json({ signedIn: false, banned: !!s.banned, storage: storageConfigured() }, 200, headers);
+    return json({ signedIn: false, banned: !!s.banned, storage: storageConfigured(), email: emailConfigured() }, 200, headers);
   }
   return json({ signedIn: true, state: await buildState(s.user) }, 200, s.setCookie ? { 'set-cookie': s.setCookie } : {});
 });
@@ -150,42 +150,72 @@ route('GET', 'thread', async (req, params) => {
 
 // Auth ---------------------------------------------------------------------------------------
 
-route('POST', 'auth/signup', async (req, _p, body) => {
+const CODE_TTL_MIN = 10;
+const MAX_CODE_TRIES = 5;
+const codeHash = (email, code) => crypto.createHash('sha256').update(`${email}:${code}`).digest('hex');
+
+route('POST', 'auth/request-code', async (req, _p, body) => {
   const ip = clientIp(req);
-  await rateLimit(`signup:${ip}`, 10, 3600, 'Too many sign-ups from here. Try again later.');
   const email = normEmail(body.email);
-  const password = typeof body.password === 'string' ? body.password : '';
-  if (password.length < 8) throw bad('Use a password with at least 8 characters.');
-  if (password.length > 200) throw bad('That password is too long.');
-  const name = oneLine(body.name, 40, { required: true, label: 'Your name' });
-  if (body.adult !== true) throw bad('You need to be 18 or older to use Collect.');
-  if (body.terms !== true) throw bad('Please agree to the Terms and Privacy Policy.');
-  const role = body.role === 'collector' || body.role === 'collected' ? body.role : null;
-  const hash = await hashPassword(password);
-  const uid = newId('u_');
-  const r = await q(
-    `insert into users (id, email, password_hash, display_name, role) values ($1, $2, $3, $4, $5)
-     on conflict (email) do nothing returning id`,
-    [uid, email, hash, name, role]
+  await rateLimit(`code-ip:${ip}`, 20, 900, 'Too many codes requested from here. Wait 15 minutes and try again.');
+  await rateLimit(`code:${email}`, 5, 900, 'Too many codes requested for this email. Wait 15 minutes and try again.');
+  const recent = await q(`select 1 from login_codes where email = $1 and created_at > now() - interval '30 seconds'`, [email]);
+  if (recent.rows.length) throw new HttpError(429, 'rate_limited', 'We just sent a code. Wait 30 seconds before asking for another.');
+  const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+  await q(
+    `insert into login_codes (email, code_hash, expires_at, attempts, created_at)
+     values ($1, $2, now() + make_interval(mins => $3::int), 0, now())
+     on conflict (email) do update set code_hash = excluded.code_hash, expires_at = excluded.expires_at, attempts = 0, created_at = now()`,
+    [email, codeHash(email, code), CODE_TTL_MIN]
   );
-  if (!r.rows.length) throw new HttpError(409, 'email_taken', 'An account with that email already exists. Sign in instead.');
-  const cookie = await createSession(req, uid);
-  return json({ ok: true, state: await buildState({ id: uid }) }, 200, { 'set-cookie': cookie });
+  try {
+    await sendLoginCode(email, code);
+  } catch (e) {
+    await q('delete from login_codes where email = $1', [email]);
+    throw e;
+  }
+  return json({ ok: true });
 });
 
-route('POST', 'auth/login', async (req, _p, body) => {
+route('POST', 'auth/verify', async (req, _p, body) => {
   const ip = clientIp(req);
   const email = normEmail(body.email);
-  const password = typeof body.password === 'string' ? body.password.slice(0, 200) : '';
-  await rateLimit(`login-ip:${ip}`, 40, 900, 'Too many sign-in attempts. Wait 15 minutes and try again.');
-  await rateLimit(`login:${email}`, 10, 900, 'Too many sign-in attempts. Wait 15 minutes and try again.');
-  const r = await q('select id, password_hash, banned_at from users where email = $1', [email]);
+  const code = typeof body.code === 'string' ? body.code.replace(/\s+/g, '') : '';
+  if (!/^\d{6}$/.test(code)) throw bad('Enter the 6-digit code from the email.');
+  await rateLimit(`verify-ip:${ip}`, 60, 900, 'Too many tries. Wait 15 minutes and try again.');
+  const r = await q('select code_hash, attempts, expires_at > now() as live from login_codes where email = $1', [email]);
   const row = r.rows[0];
-  const ok = await verifyPassword(password, row ? row.password_hash : null);
-  if (!row || !ok) throw new HttpError(401, 'invalid_credentials', 'That email and password don’t match.');
-  if (row.banned_at) throw new HttpError(403, 'banned', 'This account has been suspended.');
-  const cookie = await createSession(req, row.id);
-  return json({ ok: true, state: await buildState({ id: row.id }) }, 200, { 'set-cookie': cookie });
+  if (!row || !row.live) throw new HttpError(400, 'code_expired', 'That code has expired. Ask for a new one.');
+  if (row.attempts >= MAX_CODE_TRIES) throw new HttpError(400, 'too_many_attempts', 'Too many wrong tries. Ask for a new code.');
+  const a = Buffer.from(codeHash(email, code), 'hex');
+  const b = Buffer.from(row.code_hash, 'hex');
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    await q('update login_codes set attempts = attempts + 1 where email = $1', [email]);
+    const left = MAX_CODE_TRIES - row.attempts - 1;
+    throw new HttpError(400, 'invalid_code', left > 0 ? 'That code isn’t right. Check the email and try again.' : 'Too many wrong tries. Ask for a new code.');
+  }
+  const u = await q('select id, banned_at from users where email = $1', [email]);
+  let uid = u.rows[0] && u.rows[0].id;
+  if (u.rows[0] && u.rows[0].banned_at) throw new HttpError(403, 'banned', 'This account has been suspended.');
+  if (!uid) {
+    // New account: the code is valid but not used up until the person gives a name and confirms they're 18+.
+    if (body.name === undefined || body.name === null || body.name === '') {
+      return json({ ok: false, signupRequired: true });
+    }
+    const name = oneLine(body.name, 40, { required: true, label: 'Your name' });
+    if (body.adult !== true) throw bad('You need to be 18 or older to use Collect.');
+    if (body.terms !== true) throw bad('Please agree to the Terms and Privacy Policy.');
+    await rateLimit(`signup:${ip}`, 10, 3600, 'Too many sign-ups from here. Try again later.');
+    const role = body.role === 'collector' || body.role === 'collected' ? body.role : null;
+    const ins = await q(
+      `insert into users (id, email, display_name, role) values ($1, $2, $3, $4) on conflict (email) do nothing returning id`,
+      [newId('u_'), email, name, role]
+    );
+    uid = ins.rows[0] ? ins.rows[0].id : (await q('select id from users where email = $1', [email])).rows[0].id;
+  }
+  await q('delete from login_codes where email = $1', [email]);
+  const cookie = await createSession(req, uid);
+  return json({ ok: true, state: await buildState({ id: uid }) }, 200, { 'set-cookie': cookie });
 });
 
 route('POST', 'auth/logout', async (req) => {
@@ -193,27 +223,9 @@ route('POST', 'auth/logout', async (req) => {
   return json({ ok: true }, 200, { 'set-cookie': clearCookieHeader(req) });
 });
 
-route('POST', 'account/password', async (req, _p, body) => {
-  const { user } = await requireUser(req);
-  await rateLimit(`pw:${user.id}`, 10, 900);
-  const r = await q('select password_hash from users where id = $1', [user.id]);
-  if (!(await verifyPassword(typeof body.current === 'string' ? body.current.slice(0, 200) : '', r.rows[0] && r.rows[0].password_hash))) {
-    throw new HttpError(401, 'invalid_credentials', 'Your current password isn’t right.');
-  }
-  const next = typeof body.next === 'string' ? body.next : '';
-  if (next.length < 8) throw bad('Use a new password with at least 8 characters.');
-  if (next.length > 200) throw bad('That password is too long.');
-  await q('update users set password_hash = $2 where id = $1', [user.id, await hashPassword(next)]);
-  return json({ ok: true });
-});
-
 route('POST', 'account/delete', async (req, _p, body) => {
   const { user } = await requireUser(req);
-  await rateLimit(`del:${user.id}`, 10, 900);
-  const r = await q('select password_hash from users where id = $1', [user.id]);
-  if (!(await verifyPassword(typeof body.password === 'string' ? body.password.slice(0, 200) : '', r.rows[0] && r.rows[0].password_hash))) {
-    throw new HttpError(401, 'invalid_credentials', 'That password isn’t right.');
-  }
+  if (body.confirm !== 'DELETE') throw bad('Type DELETE to confirm.');
   const files = await q('select pathname from media where owner_id = $1 and pathname is not null', [user.id]);
   await q('delete from users where id = $1', [user.id]);
   await deleteBlobs(files.rows.map((x) => x.pathname));

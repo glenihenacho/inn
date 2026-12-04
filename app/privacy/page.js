@@ -9,12 +9,12 @@ export default function Privacy() {
           <a href="/terms" style={{ fontSize: 15, fontWeight: 600 }}>Terms</a>
         </div>
         <h1>Privacy Policy</h1>
-        <p className="upd">Last updated December 2, 2026</p>
+        <p className="upd">Last updated December 4, 2026</p>
         <p>This explains what Collect stores about you, who can see it, and how to delete it.</p>
 
         <h2>What we store</h2>
         <ul>
-          <li><b>Account:</b> your name, email address and a scrambled (hashed) version of your password. We never store your password itself.</li>
+          <li><b>Account:</b> your name and email address. You sign in with one-time codes we email you, so there’s no password to store. Codes are kept only in scrambled (hashed) form and expire after 10 minutes.</li>
           <li><b>Profile:</b> if you set one up, your display name, age, city, bio, interests, prices, and the photos and videos you add.</li>
           <li><b>Activity:</b> who you collect and like, your demo purchases, top-ups and payouts, custom requests and deliveries, messages, blocks and reports.</li>
           <li><b>Security data:</b> your IP address is used briefly to limit sign-in and sign-up attempts.</li>
@@ -37,7 +37,7 @@ export default function Privacy() {
         <p>Collect uses one essential cookie to keep you signed in. There are no advertising or tracking cookies.</p>
 
         <h2>Where your data lives</h2>
-        <p>Collect runs on Vercel. Account and activity data is kept in a Postgres database provided through Vercel, and photos and videos are kept in Vercel Blob storage.</p>
+        <p>Collect runs on Vercel. Account and activity data is kept in a Postgres database provided through Vercel, photos and videos are kept in Vercel Blob storage, and sign-in emails are sent through Resend.</p>
 
         <h2>Deleting your data</h2>
         <p>Delete your account any time from Me → Options → Account. This permanently removes your profile, photos, videos, messages, collection and likes. Records of demo purchases between you and another member stay in that member’s history without your name.</p>

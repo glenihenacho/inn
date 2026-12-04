@@ -9,13 +9,13 @@ export default function Terms() {
           <a href="/privacy" style={{ fontSize: 15, fontWeight: 600 }}>Privacy</a>
         </div>
         <h1>Terms of Use</h1>
-        <p className="upd">Last updated December 2, 2026</p>
+        <p className="upd">Last updated December 4, 2026</p>
         <p>These terms cover your use of Collect. By creating an account you agree to them. If you don’t agree, please don’t use Collect.</p>
 
         <h2>Who can use Collect</h2>
         <ul>
           <li>You must be at least 18 years old.</li>
-          <li>One person per account. Keep your password private; you’re responsible for activity on your account.</li>
+          <li>One person per account. Keep access to your email account secure: anyone who can read your sign-in codes can get into your Collect account.</li>
           <li>Use your real age and don’t pretend to be someone else.</li>
         </ul>
 

@@ -1,0 +1,253 @@
+import { q } from './db.js';
+import { isAdmin } from './auth.js';
+import { BLOB_ACCESS, mediaUrls, storageConfigured } from './storage.js';
+
+export const FEE = 0.2;
+const FEED_LIMIT = 200;
+const THREAD_KEEP = 200;
+
+const ms = (d) => (d ? new Date(d).getTime() : 0);
+const dollars = (cents) => Math.round(Number(cents) || 0) / 100;
+
+function mediaOut(row, urls) {
+  const t = row.kind === 'art' ? 'art' : row.kind;
+  return {
+    id: row.id,
+    t,
+    seed: row.seed || 0,
+    at: ms(row.created_at),
+    cap: row.caption || '',
+    tier: row.tier,
+    url: t === 'art' ? null : urls.get(row.id) || null,
+  };
+}
+
+function lockedOut(row) {
+  return { id: null, t: row.kind === 'art' ? 'art' : row.kind, seed: 0, at: ms(row.created_at), cap: '', tier: 'premium', url: null, locked: true };
+}
+
+/** Everything the signed-in user's app needs, filtered to what they may see. */
+export async function buildState(sessionUser) {
+  const uid = sessionUser.id;
+  // The timestamp is taken before any reads, so a newer state always includes every earlier commit.
+  const head = await q(
+    `select (extract(epoch from clock_timestamp()) * 1000)::bigint as ts,
+            u.id, u.email, u.display_name, u.role, u.seen_alerts_at, u.balance_cents, u.created_at
+       from users u where u.id = $1`,
+    [uid]
+  );
+  if (!head.rows.length) throw new Error('user vanished');
+  const user = head.rows[0];
+  const ts = user.ts;
+
+  const [blocksR, myColR, colMeR, myLikesR, likesMeR, buysR, salesR, msgsR, readsR, walletR, delivR] = await Promise.all([
+    q('select blocker_id, blocked_id from blocks where blocker_id = $1 or blocked_id = $1', [uid]),
+    q('select profile_id, created_at from collects where collector_id = $1', [uid]),
+    q('select collector_id, created_at from collects where profile_id = $1', [uid]),
+    q('select profile_id, created_at from likes where liker_id = $1', [uid]),
+    q('select liker_id, created_at from likes where profile_id = $1', [uid]),
+    q('select id, seller_id, kind, amount_cents, note, media_type, created_at from purchases where buyer_id = $1 order by created_at', [uid]),
+    q('select id, buyer_id, kind, amount_cents, note, media_type, created_at from purchases where seller_id = $1 order by created_at', [uid]),
+    q(
+      `select id, sender_id, recipient_id, body, created_at from messages
+        where sender_id = $1 or recipient_id = $1 order by id desc limit 4000`,
+      [uid]
+    ),
+    q('select other_id, read_at from thread_reads where user_id = $1', [uid]),
+    q('select kind, amount_cents, created_at from wallet_tx where user_id = $1 order by created_at desc limit 400', [uid]),
+    q('select purchase_id, seller_id, buyer_id, note, created_at from deliveries where buyer_id = $1 or seller_id = $1', [uid]),
+  ]);
+
+  const iBlocked = new Set();
+  const hidden = new Set(); // either direction
+  for (const b of blocksR.rows) {
+    if (b.blocker_id === uid) {
+      iBlocked.add(b.blocked_id);
+      hidden.add(b.blocked_id);
+    } else hidden.add(b.blocker_id);
+  }
+  const visible = (id) => !!id && !hidden.has(id);
+
+  // Messages grouped into threads.
+  const threads = {};
+  for (const m of msgsR.rows) {
+    const other = m.sender_id === uid ? m.recipient_id : m.sender_id;
+    if (!visible(other) || other === uid) continue;
+    const list = threads[other] || (threads[other] = []);
+    if (list.length < THREAD_KEEP) list.push({ id: Number(m.id), t: ms(m.created_at), m: m.body, me: m.sender_id === uid });
+  }
+  for (const k of Object.keys(threads)) threads[k].reverse();
+
+  const interest = new Set([uid]);
+  for (const r of myColR.rows) interest.add(r.profile_id);
+  for (const r of buysR.rows) if (r.seller_id) interest.add(r.seller_id);
+  for (const k of Object.keys(threads)) interest.add(k);
+
+  const profR = await q(
+    `select p.user_id, p.name, p.age, p.city, p.bio, p.interests, p.premium_price, p.msg_price, p.custom_on, p.custom_price,
+            p.available_since, p.available_until, p.pos_x, p.pos_y, p.hidden_at, p.created_at, p.updated_at, u.is_sample
+       from profiles p join users u on u.id = p.user_id
+      where u.banned_at is null
+        and (p.user_id = $1 or p.hidden_at is null)
+        and (p.user_id = any($2::text[])
+             or p.user_id in (select user_id from profiles where hidden_at is null order by updated_at desc limit ${FEED_LIMIT}))`,
+    [uid, [...interest]]
+  );
+  const profRows = profR.rows.filter((p) => p.user_id === uid || visible(p.user_id));
+  const pids = profRows.map((p) => p.user_id);
+
+  const delivRows = delivR.rows;
+  const delivIds = delivRows.map((d) => d.purchase_id);
+
+  const [mediaR, likeCountR, dmediaR] = await Promise.all([
+    pids.length
+      ? q(
+          `select id, owner_id, kind, pathname, url, seed, caption, tier, position, created_at
+             from media where placement = 'profile' and owner_id = any($1::text[]) order by owner_id, position, created_at`,
+          [pids]
+        )
+      : { rows: [] },
+    pids.length
+      ? q('select profile_id, count(*)::int as n from likes where profile_id = any($1::text[]) group by profile_id', [pids])
+      : { rows: [] },
+    delivIds.length
+      ? q(
+          `select id, owner_id, kind, pathname, url, seed, caption, tier, position, created_at, delivery_id
+             from media where placement = 'delivery' and delivery_id = any($1::text[]) order by delivery_id, position`,
+          [delivIds]
+        )
+      : { rows: [] },
+  ]);
+
+  const unlockedPremium = new Set(buysR.rows.filter((b) => b.kind === 'premium' && b.seller_id).map((b) => b.seller_id));
+  const canSee = (row) => row.tier !== 'premium' || row.owner_id === uid || unlockedPremium.has(row.owner_id);
+  const toSign = mediaR.rows.filter(canSee).concat(dmediaR.rows);
+  const urls = await mediaUrls(toSign);
+
+  const mediaBy = new Map();
+  for (const row of mediaR.rows) {
+    const list = mediaBy.get(row.owner_id) || [];
+    list.push(canSee(row) ? mediaOut(row, urls) : lockedOut(row));
+    mediaBy.set(row.owner_id, list);
+  }
+  const likeCount = new Map(likeCountR.rows.map((r) => [r.profile_id, r.n]));
+
+  const profiles = profRows.map((p) => ({
+    id: p.user_id,
+    name: p.name,
+    age: p.age,
+    city: p.city,
+    bio: p.bio,
+    interests: p.interests || [],
+    premiumPrice: p.premium_price,
+    msgPrice: p.msg_price,
+    customOn: p.custom_on,
+    customPrice: p.custom_price,
+    media: mediaBy.get(p.user_id) || [],
+    available: !!p.available_until && ms(p.available_until) > Date.now(),
+    availableSince: ms(p.available_since),
+    availableUntil: ms(p.available_until),
+    sample: !!p.is_sample,
+    pos: { x: Number(p.pos_x), y: Number(p.pos_y) },
+    createdAt: ms(p.created_at),
+    updatedAt: ms(p.updated_at),
+    likes: likeCount.get(p.user_id) || 0,
+    hidden: p.user_id === uid ? !!p.hidden_at : false,
+  }));
+
+  const dmediaBy = new Map();
+  for (const row of dmediaR.rows) {
+    const list = dmediaBy.get(row.delivery_id) || [];
+    list.push(mediaOut(row, urls));
+    dmediaBy.set(row.delivery_id, list);
+  }
+  const delivTo = {};
+  const delivBy = {};
+  for (const d of delivRows) {
+    const item = { at: ms(d.created_at), note: d.note || '', media: dmediaBy.get(d.purchase_id) || [] };
+    if (d.buyer_id === uid) delivTo[d.purchase_id] = { ...item, pid: d.seller_id };
+    if (d.seller_id === uid) delivBy[d.purchase_id] = { ...item, buyer: d.buyer_id };
+  }
+
+  const buys = buysR.rows.map((b) => ({
+    id: b.id,
+    kind: b.kind,
+    pid: b.seller_id || null,
+    at: ms(b.created_at),
+    amount: dollars(b.amount_cents),
+    note: b.note || '',
+    mt: b.media_type,
+  }));
+  const sales = salesR.rows.map((s) => ({
+    id: s.id,
+    kind: s.kind,
+    buyer: s.buyer_id || null,
+    at: ms(s.created_at),
+    amount: dollars(s.amount_cents),
+    note: s.note || '',
+    mt: s.media_type,
+  }));
+
+  const pair = (rows, key) => rows.filter((r) => visible(r[key])).map((r) => [r[key], ms(r.created_at)]);
+  const collectors = pair(colMeR.rows, 'collector_id');
+  const likesOnMe = pair(likesMeR.rows, 'liker_id');
+
+  // Display names for people without a visible profile (collectors, buyers, people who messaged).
+  const known = new Set(pids);
+  const need = new Set();
+  const want = (id) => {
+    if (id && !known.has(id) && id !== uid) need.add(id);
+  };
+  collectors.forEach(([id]) => want(id));
+  likesOnMe.forEach(([id]) => want(id));
+  sales.forEach((s) => want(s.buyer));
+  buys.forEach((b) => want(b.pid));
+  Object.keys(threads).forEach((k) => want(k));
+  iBlocked.forEach((k) => want(k));
+  const names = {};
+  if (need.size) {
+    // People with a profile are shown by their profile name everywhere, otherwise by their account name.
+    const r = await q(
+      'select u.id, coalesce(p.name, u.display_name) as name from users u left join profiles p on p.user_id = u.id where u.id = any($1::text[])',
+      [[...need]]
+    );
+    for (const row of r.rows) names[row.id] = row.name;
+  }
+
+  const readAt = {};
+  for (const r of readsR.rows) readAt[r.other_id] = ms(r.read_at);
+
+  const topups = [];
+  const payouts = [];
+  for (const w of walletR.rows) {
+    const item = { at: ms(w.created_at), amount: dollars(w.amount_cents) };
+    if (w.kind === 'topup') topups.push(item);
+    else payouts.push(item);
+  }
+
+  return {
+    ts,
+    me: {
+      id: uid,
+      name: user.display_name,
+      email: user.email,
+      isAdmin: isAdmin(user),
+      createdAt: ms(user.created_at),
+    },
+    prefs: { role: user.role || null, seenAlertsAt: ms(user.seen_alerts_at), readAt },
+    wallet: { balance: dollars(user.balance_cents), topups: topups.reverse(), payouts: payouts.reverse() },
+    profiles,
+    myCollects: myColR.rows.filter((r) => visible(r.profile_id)).map((r) => [r.profile_id, ms(r.created_at)]),
+    collectors,
+    myLikes: myLikesR.rows.filter((r) => visible(r.profile_id)).map((r) => [r.profile_id, ms(r.created_at)]),
+    likesOnMe,
+    buys,
+    sales,
+    delivTo,
+    delivBy,
+    threads,
+    names,
+    blocked: [...iBlocked],
+    config: { storage: storageConfigured(), blobAccess: BLOB_ACCESS, fee: FEE },
+  };
+}

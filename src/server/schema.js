@@ -1,0 +1,238 @@
+import { tx } from './db.js';
+
+const V1 = `
+create table if not exists users (
+  id text primary key,
+  email text unique,
+  password_hash text,
+  display_name text not null,
+  role text check (role in ('collector','collected')),
+  seen_alerts_at timestamptz,
+  balance_cents bigint not null default 0 check (balance_cents >= 0),
+  is_sample boolean not null default false,
+  banned_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists sessions (
+  id text primary key,
+  user_id text not null references users(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null
+);
+create index if not exists sessions_user_idx on sessions(user_id);
+
+create table if not exists profiles (
+  user_id text primary key references users(id) on delete cascade,
+  name text not null,
+  age int not null check (age between 18 and 99),
+  city text not null,
+  bio text not null default '',
+  interests text[] not null default '{}',
+  premium_price int not null check (premium_price between 1 and 500),
+  msg_price int not null default 0 check (msg_price between 0 and 500),
+  custom_on boolean not null default false,
+  custom_price int not null default 25 check (custom_price between 1 and 1000),
+  available_since timestamptz,
+  available_until timestamptz,
+  pos_x real not null default 0.5,
+  pos_y real not null default 0.3,
+  hidden_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists profiles_updated_idx on profiles(updated_at desc);
+
+create table if not exists purchases (
+  id text primary key,
+  buyer_id text references users(id) on delete set null,
+  seller_id text references users(id) on delete set null,
+  kind text not null check (kind in ('premium','msg','custom')),
+  amount_cents int not null check (amount_cents > 0),
+  note text not null default '',
+  media_type text not null default 'photo' check (media_type in ('photo','video')),
+  created_at timestamptz not null default now()
+);
+create unique index if not exists purchases_once_idx on purchases(buyer_id, seller_id, kind) where kind <> 'custom';
+create index if not exists purchases_seller_idx on purchases(seller_id, created_at desc);
+create index if not exists purchases_buyer_idx on purchases(buyer_id, created_at desc);
+
+create table if not exists deliveries (
+  purchase_id text primary key references purchases(id) on delete cascade,
+  seller_id text references users(id) on delete set null,
+  buyer_id text references users(id) on delete set null,
+  note text not null default '',
+  created_at timestamptz not null default now()
+);
+create index if not exists deliveries_buyer_idx on deliveries(buyer_id);
+create index if not exists deliveries_seller_idx on deliveries(seller_id);
+
+create table if not exists media (
+  id text primary key,
+  owner_id text not null references users(id) on delete cascade,
+  kind text not null check (kind in ('image','video','art')),
+  pathname text unique,
+  url text,
+  content_type text,
+  size_bytes bigint,
+  seed int not null default 0,
+  caption text not null default '',
+  tier text not null default 'public' check (tier in ('public','premium')),
+  placement text not null default 'pending' check (placement in ('pending','profile','delivery')),
+  position int not null default 0,
+  delivery_id text references deliveries(purchase_id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+create index if not exists media_owner_idx on media(owner_id, placement, position);
+create index if not exists media_delivery_idx on media(delivery_id);
+
+create table if not exists collects (
+  collector_id text not null references users(id) on delete cascade,
+  profile_id text not null references users(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (collector_id, profile_id)
+);
+create index if not exists collects_profile_idx on collects(profile_id);
+
+create table if not exists likes (
+  liker_id text not null references users(id) on delete cascade,
+  profile_id text not null references users(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (liker_id, profile_id)
+);
+create index if not exists likes_profile_idx on likes(profile_id);
+
+create table if not exists messages (
+  id bigserial primary key,
+  sender_id text not null references users(id) on delete cascade,
+  recipient_id text not null references users(id) on delete cascade,
+  body text not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists messages_sender_idx on messages(sender_id, id desc);
+create index if not exists messages_recipient_idx on messages(recipient_id, id desc);
+
+create table if not exists thread_reads (
+  user_id text not null references users(id) on delete cascade,
+  other_id text not null references users(id) on delete cascade,
+  read_at timestamptz not null,
+  primary key (user_id, other_id)
+);
+
+create table if not exists wallet_tx (
+  id text primary key,
+  user_id text not null references users(id) on delete cascade,
+  kind text not null check (kind in ('topup','payout')),
+  amount_cents bigint not null check (amount_cents > 0),
+  created_at timestamptz not null default now()
+);
+create index if not exists wallet_tx_user_idx on wallet_tx(user_id, created_at desc);
+
+create table if not exists blocks (
+  blocker_id text not null references users(id) on delete cascade,
+  blocked_id text not null references users(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (blocker_id, blocked_id)
+);
+create index if not exists blocks_blocked_idx on blocks(blocked_id);
+
+create table if not exists reports (
+  id text primary key,
+  reporter_id text references users(id) on delete set null,
+  target_id text not null references users(id) on delete cascade,
+  reason text not null,
+  details text not null default '',
+  status text not null default 'open' check (status in ('open','dismissed','actioned')),
+  created_at timestamptz not null default now(),
+  resolved_at timestamptz
+);
+create index if not exists reports_status_idx on reports(status, created_at desc);
+
+create table if not exists rate_limits (
+  key text primary key,
+  window_start timestamptz not null,
+  count int not null
+);
+`;
+
+const DAY = 86400e3;
+
+// The six sample profiles from the prototype. Their pictures are drawn landscapes (seeded art).
+const SAMPLES = [
+  { id: 'sample-maya', name: 'Maya', age: 27, city: 'Lisbon', bio: 'Film photographer chasing late light along the river. Usually out with a camera after six.', interests: ['Photography', 'Coffee', 'Live music'], premium: 8, msg: 0, customOn: true, custom: 25, available: true, pos: [0.22, 0.24], media: [[6, 'public'], [1, 'public'], [5, 'premium'], [12, 'premium']], updatedAgo: 0.1 },
+  { id: 'sample-ines', name: 'Ines', age: 24, city: 'Barcelona', bio: 'Dancer. Rooftops, sea swims and very long dinners.', interests: ['Dance', 'Swimming', 'Travel'], premium: 10, msg: 0, customOn: true, custom: 30, available: true, pos: [0.68, 0.46], media: [[7, 'public'], [11, 'public'], [15, 'premium'], [25, 'premium']], updatedAgo: 0.2 },
+  { id: 'sample-ama', name: 'Ama', age: 26, city: 'Accra', bio: 'Runs a tiny bookshop and a much bigger running club.', interests: ['Books', 'Running', 'Markets'], premium: 9, msg: 0, customOn: false, custom: 25, available: true, pos: [0.15, 0.4], media: [[3, 'public'], [14, 'public'], [17, 'public'], [20, 'premium']], updatedAgo: 0.3 },
+  { id: 'sample-kenji', name: 'Kenji', age: 29, city: 'Osaka', bio: 'Architect who sketches every bar he walks into.', interests: ['Design', 'Jazz', 'Sketching'], premium: 6, msg: 3, customOn: true, custom: 20, available: false, pos: [0.3, 0.5], media: [[10, 'public'], [16, 'public'], [9, 'premium']], updatedAgo: 1 },
+  { id: 'sample-theo', name: 'Theo', age: 31, city: 'Mexico City', bio: 'Chef on weekdays, record digger on weekends. Will cook for good company.', interests: ['Food', 'Vinyl', 'Cycling'], premium: 12, msg: 5, customOn: false, custom: 25, available: false, pos: [0.74, 0.18], media: [[2, 'public'], [4, 'public'], [8, 'premium']], updatedAgo: 2 },
+  { id: 'sample-luca', name: 'Luca', age: 33, city: 'Milan', bio: 'Cyclist, espresso purist, terrible at karaoke.', interests: ['Cycling', 'Coffee', 'Karaoke'], premium: 7, msg: 4, customOn: true, custom: 15, available: false, pos: [0.82, 0.33], media: [[22, 'public'], [18, 'public'], [13, 'premium']], updatedAgo: 3 },
+];
+
+async function seedSamples(c) {
+  const now = Date.now();
+  for (const s of SAMPLES) {
+    const created = new Date(now - 7 * DAY);
+    const updated = new Date(now - s.updatedAgo * DAY);
+    await c.query(
+      `insert into users (id, display_name, is_sample, role, created_at) values ($1, $2, true, 'collected', $3)
+       on conflict (id) do nothing`,
+      [s.id, s.name, created]
+    );
+    await c.query(
+      `insert into profiles (user_id, name, age, city, bio, interests, premium_price, msg_price, custom_on, custom_price,
+         available_since, available_until, pos_x, pos_y, created_at, updated_at)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+       on conflict (user_id) do nothing`,
+      [
+        s.id, s.name, s.age, s.city, s.bio, s.interests, s.premium, s.msg, s.customOn, s.custom,
+        s.available ? new Date(now) : null,
+        s.available ? new Date('2100-01-01T00:00:00Z') : null,
+        s.pos[0], s.pos[1], created, updated,
+      ]
+    );
+    for (let i = 0; i < s.media.length; i++) {
+      const [seed, tier] = s.media[i];
+      await c.query(
+        `insert into media (id, owner_id, kind, seed, tier, placement, position, created_at)
+         values ($1, $2, 'art', $3, $4, 'profile', $5, $6) on conflict (id) do nothing`,
+        [`${s.id}-m${i}`, s.id, seed, tier, i, new Date(now - (6 - i) * DAY)]
+      );
+    }
+  }
+}
+
+const MIGRATIONS = [{ v: 1, sql: V1, seed: seedSamples }];
+const LATEST = MIGRATIONS[MIGRATIONS.length - 1].v;
+
+let ready = null;
+
+/** Creates or upgrades the schema once per server instance. Safe to call concurrently. */
+export function ensureSchema() {
+  if (!ready) {
+    ready = migrate().catch((e) => {
+      ready = null;
+      throw e;
+    });
+  }
+  return ready;
+}
+
+async function migrate() {
+  await tx(async (c) => {
+    await c.query('select pg_advisory_xact_lock(730114)');
+    await c.query('create table if not exists app_meta (key text primary key, value text not null)');
+    const r = await c.query(`select value from app_meta where key = 'schema_version'`);
+    let v = r.rows.length ? parseInt(r.rows[0].value, 10) || 0 : 0;
+    if (v >= LATEST) return;
+    for (const m of MIGRATIONS) {
+      if (m.v <= v) continue;
+      await c.query(m.sql);
+      if (m.seed) await m.seed(c);
+      v = m.v;
+    }
+    await c.query(
+      `insert into app_meta (key, value) values ('schema_version', $1)
+       on conflict (key) do update set value = excluded.value`,
+      [String(v)]
+    );
+  });
+}

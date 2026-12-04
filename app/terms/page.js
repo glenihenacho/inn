@@ -1,0 +1,54 @@
+export const metadata = { title: 'Terms of Use · Collect' };
+
+export default function Terms() {
+  return (
+    <div className="doc">
+      <main>
+        <div className="top">
+          <a href="/">Collect</a>
+          <a href="/privacy" style={{ fontSize: 15, fontWeight: 600 }}>Privacy</a>
+        </div>
+        <h1>Terms of Use</h1>
+        <p className="upd">Last updated December 2, 2026</p>
+        <p>These terms cover your use of Collect. By creating an account you agree to them. If you don’t agree, please don’t use Collect.</p>
+
+        <h2>Who can use Collect</h2>
+        <ul>
+          <li>You must be at least 18 years old.</li>
+          <li>One person per account. Keep your password private; you’re responsible for activity on your account.</li>
+          <li>Use your real age and don’t pretend to be someone else.</li>
+        </ul>
+
+        <h2>Community rules</h2>
+        <p>Everything you post, send or request must follow these rules. We may remove content or suspend accounts that don’t.</p>
+        <ul>
+          <li>No nudity or sexually explicit content, and no offering or asking for sexual services.</li>
+          <li>Nothing involving anyone under 18, ever.</li>
+          <li>Only post photos and videos you made or have the right to share, and only of people who agreed to it.</li>
+          <li>No harassment, threats, hate, or sharing other people’s private information.</li>
+          <li>No spam, scams, fake profiles or impersonation.</li>
+          <li>Nothing illegal.</li>
+        </ul>
+        <p>Use <b>Report</b> on any profile or conversation to flag a problem, and <b>Block</b> to stop someone from seeing or messaging you.</p>
+
+        <h2>Your content</h2>
+        <p>You keep ownership of what you post. You give Collect permission to store it and show it to the people you choose: public posts to signed-in members, premium posts to people who unlock them, and custom deliveries to the person who requested them. You can delete posts at any time, and deleting your account removes them.</p>
+
+        <h2>Payments are demo-only</h2>
+        <p>Collect currently runs in demo mode. Wallet top-ups, unlocks, paid messages, custom requests, earnings and payouts are simulated. No card is charged, no real money moves, and wallet balances and earnings have no cash value.</p>
+
+        <h2>Meeting people</h2>
+        <p>Collect doesn’t verify identities or run background checks. If you meet someone, meet in a public place, tell a friend where you’ll be, and leave if you feel unsafe. Map pins are illustrative and don’t show anyone’s real location.</p>
+
+        <h2>Ending your account</h2>
+        <p>You can delete your account any time from Me → Options → Account. We may suspend or remove accounts that break these terms or put others at risk.</p>
+
+        <h2>No warranty</h2>
+        <p>Collect is provided as is, without warranties of any kind. To the extent the law allows, we aren’t liable for indirect or consequential losses arising from your use of Collect or from other members’ conduct.</p>
+
+        <h2>Changes</h2>
+        <p>We may update these terms. If we make significant changes we’ll let you know in the app. Continuing to use Collect after changes means you accept them.</p>
+      </main>
+    </div>
+  );
+}

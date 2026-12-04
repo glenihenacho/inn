@@ -1,0 +1,470 @@
+// Browser end-to-end test: a creator, a collector and a moderator use the app side by side.
+// Run with the server on BASE and the mock Blob API on MOCK: node tests/e2e.test.cjs
+const { chromium } = require('playwright');
+const path = require('path');
+const fs = require('fs');
+
+const BASE = process.env.BASE || 'http://127.0.0.1:3100';
+const MOCK = process.env.MOCK || 'http://127.0.0.1:4555';
+const SHOTS = process.env.SHOTS || path.join(__dirname, '..', 'test-results');
+const FIX = path.join(__dirname, 'fixtures');
+const run = Date.now().toString(36);
+fs.mkdirSync(SHOTS, { recursive: true });
+
+const problems = [];
+let steps = 0;
+function watch(page, label) {
+  page.on('pageerror', (e) => problems.push(`[${label}] page error: ${e.message}`));
+  page.on('console', (m) => {
+    // 401s are expected when a test signs in with a wrong password; the UI shows its own message.
+    if (m.type() === 'error' && !/status of 401/.test(m.text())) problems.push(`[${label}] console error: ${m.text()}`);
+  });
+  page.on('response', (r) => {
+    const u = r.url();
+    if (u.startsWith(BASE + '/api/') && r.status() >= 500) problems.push(`[${label}] ${r.status()} ${u}`);
+  });
+}
+async function step(name, fn) {
+  steps++;
+  const t = Date.now();
+  try {
+    await fn();
+    console.log(`  ✓ ${name} (${Date.now() - t}ms)`);
+  } catch (e) {
+    console.log(`  ✗ ${name}\n    ${e.message.split('\n').slice(0, 6).join('\n    ')}`);
+    throw e;
+  }
+}
+const toast = (page, re) => page.locator('.toast').filter({ hasText: re }).waitFor({ timeout: 10000 });
+async function tab(page, v) {
+  // Full-screen views (profile, chat, wallet...) have no tab bar; go back until one shows.
+  await page.locator('nav.tabs, [data-act="back"]').first().waitFor();
+  for (let i = 0; i < 6 && !(await page.locator('nav.tabs').count()); i++) {
+    await page.locator('[data-act="back"]').first().click();
+  }
+  await page.locator(`nav.tabs [data-v="${v}"]`).click();
+}
+const shot = (page, name) => page.screenshot({ path: path.join(SHOTS, name + '.png') });
+
+async function signup(page, role, name, email, password) {
+  await page.goto(BASE);
+  await page.locator(role === 'collected' ? 'button.choice.b' : 'button.choice.a').click();
+  await page.locator('#a-name').fill(name);
+  await page.locator('#a-email').fill(email);
+  await page.locator('#a-pw').fill(password);
+  await page.locator('#asub').click();
+  await page.locator('#aerr').filter({ hasText: /18 or older/ }).waitFor();
+  await page.locator('#a-adult').check();
+  await page.locator('#asub').click();
+}
+
+(async () => {
+  const browser = await chromium.launch();
+  const phone = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, hasTouch: false };
+  const ctxA = await browser.newContext(phone);
+  const ctxB = await browser.newContext(phone);
+  const ctxM = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+  const A = await ctxA.newPage();
+  const B = await ctxB.newPage();
+  const M = await ctxM.newPage();
+  watch(A, 'A');
+  watch(B, 'B');
+  watch(M, 'M');
+  const aName = `Ava${run.slice(-3)}`;
+  let aId = '';
+
+  try {
+    await step('welcome screen renders', async () => {
+      await A.goto(BASE);
+      await A.locator('h1.brand', { hasText: 'Collect' }).waitFor();
+      await A.locator('.legal a[href="/terms"]').waitFor();
+      await shot(A, '01-welcome');
+    });
+
+    await step('terms and privacy pages load', async () => {
+      const p = await ctxM.newPage();
+      for (const u of ['/terms', '/privacy']) {
+        const r = await p.goto(BASE + u);
+        if (r.status() !== 200) throw new Error(`${u} -> ${r.status()}`);
+        await p.locator('h1').waitFor();
+      }
+      await p.close();
+    });
+
+    await step('creator signs up (18+ required) and lands on setup', async () => {
+      await signup(A, 'collected', 'Ava Creator', `ava${run}@example.test`, 'ava password 1');
+      await A.locator('h1', { hasText: 'Set up your profile' }).waitFor();
+    });
+
+    await step('creator uploads a photo and a video, adds art, sets tiers', async () => {
+      await A.locator('#sfile').setInputFiles([path.join(FIX, 'photo.jpg'), path.join(FIX, 'clip.webm')]);
+      await A.locator('#slots .tile img').first().waitFor({ timeout: 20000 });
+      await A.locator('#slots .tile video').first().waitFor({ timeout: 20000 });
+      await A.locator('#slots .tile.up').waitFor({ state: 'detached', timeout: 20000 });
+      await A.locator('section >> button[data-s="art"]').click();
+      const tiles = A.locator('#slots .tile:not(.add)');
+      if ((await tiles.count()) !== 3) throw new Error('expected 3 tiles, got ' + (await tiles.count()));
+      await A.locator('#slots [data-s="tier"]').nth(2).click();
+      await A.locator('#slots .tierb.prem').waitFor();
+      // The uploaded photo must have been downscaled and stripped of EXIF location data.
+      const stats = await (await fetch(MOCK + '/__stats')).json();
+      const jpgs = stats.pathnames.filter((p) => p.endsWith('.jpg'));
+      if (!jpgs.length) throw new Error('photo not stored as jpg: ' + stats.pathnames.join(','));
+      const buf = Buffer.from(await (await fetch(MOCK + '/__blob?pathname=' + encodeURIComponent(jpgs[jpgs.length - 1]))).arrayBuffer());
+      if (buf.includes(Buffer.from('Exif'))) throw new Error('EXIF data was not stripped');
+      let i = 2, dims = null;
+      while (i < buf.length) {
+        if (buf[i] !== 0xff) break;
+        const marker = buf[i + 1], len = buf.readUInt16BE(i + 2);
+        if (marker >= 0xc0 && marker <= 0xc3) { dims = { h: buf.readUInt16BE(i + 5), w: buf.readUInt16BE(i + 7) }; break; }
+        i += 2 + len;
+      }
+      if (!dims || Math.max(dims.w, dims.h) > 2048 || dims.h <= dims.w) throw new Error('photo not downscaled/oriented: ' + JSON.stringify(dims));
+    });
+
+    await step('creator fills details and goes live', async () => {
+      if ((await A.locator('#f-name').inputValue()) !== 'Ava Creator') throw new Error('name not prefilled');
+      await A.locator('#f-name').fill(aName);
+      await A.locator('#f-age').fill('26');
+      await A.locator('#f-city').fill('Porto');
+      await A.locator('#f-bio').fill('Painter <b>not bold</b> & tea lover');
+      await A.locator('#tags [data-v="Art"]').click();
+      await A.locator('#tags [data-v="Film"]').click();
+      await A.locator('#msw').click();
+      await A.locator('#f-msg').fill('4');
+      await A.locator('#f-cus').fill('15');
+      await shot(A, '02-setup');
+      await A.locator('#ssave').click();
+      await toast(A, /You’re live/);
+      await A.locator('.pn', { hasText: aName }).waitFor();
+      await shot(A, '03-creator-me');
+    });
+
+    await step('creator switches Available on', async () => {
+      await A.locator('[data-act="avail"]').click();
+      await A.locator('[data-act="avail"][aria-checked="true"]').waitFor();
+      await A.locator('.avrow', { hasText: 'Showing in Available' }).waitFor();
+    });
+
+    await step('creator adds a premium post with caption', async () => {
+      await A.locator('[data-act="go"][data-v="upload"]').click();
+      await A.locator('#tiers [data-v="premium"]').click();
+      await A.locator('#ufile').setInputFiles(path.join(FIX, 'clip.mp4'));
+      await A.locator('.prev .tile').first().waitFor();
+      await A.locator('.col button[data-s="art"]').click();
+      await A.locator('#ucap').fill('Studio day');
+      await A.locator('#upost').click();
+      await toast(A, /Posted 2 to premium/);
+      await A.locator('.hd2', { hasText: '2 public, 3 premium' }).waitFor();
+    });
+
+    await step('collector signs up and sees the creator first in the feed', async () => {
+      await signup(B, 'collector', 'Ben Collector', `ben${run}@example.test`, 'ben password 1');
+      await B.locator('.feed .slide').first().waitFor();
+      const first = B.locator('.feed .slide').first();
+      await first.locator('.nm', { hasText: aName }).waitFor();
+      aId = await first.getAttribute('data-pid');
+      await first.locator('.bio', { hasText: 'Painter <b>not bold</b> & tea lover' }).waitFor();
+      await first.locator('.av', { hasText: 'Available now' }).waitFor();
+      await first.locator('.pm', { hasText: '3 premium' }).waitFor();
+      await shot(B, '04-feed');
+    });
+
+    await step('feed shows sample profiles too', async () => {
+      await B.locator('.slide .tag', { hasText: 'Sample profile' }).first().waitFor({ state: 'attached' });
+      const n = await B.locator('.feed .slide').count();
+      if (n < 7) throw new Error('expected creator + 6 samples, got ' + n);
+    });
+
+    await step('collector collects and double-taps to like', async () => {
+      const slide = B.locator(`.slide[data-pid="${aId}"]`);
+      await slide.locator('.pill[data-act="collect"]').click();
+      await toast(B, new RegExp(`Collected ${aName}`));
+      await slide.locator('.pill.on', { hasText: 'Collected' }).waitFor();
+      await slide.locator('.tz.r').dblclick();
+      await slide.locator('.pop').waitFor({ state: 'attached' });
+    });
+
+    await step('collector steps through photos with a tap', async () => {
+      const slide = B.locator(`.slide[data-pid="${aId}"]`);
+      await slide.locator('.segs i').nth(0).and(B.locator('.segs i.on')).waitFor();
+      await slide.locator('.tz.r').click();
+      await slide.locator('.segs i').nth(1).and(B.locator('.segs i.on')).waitFor();
+      await slide.locator('.md video').waitFor({ state: 'attached' });
+    });
+
+    await step('collector opens profile; premium is locked', async () => {
+      await B.locator(`.slide[data-pid="${aId}"] .lnk`).click();
+      await B.locator('.pn', { hasText: aName }).waitFor();
+      await B.locator('.kv', { hasText: '1Likes' }).waitFor();
+      await B.locator('.ptabs [data-v="Premium"]').click();
+      await B.locator('.tile.lkph').first().waitFor();
+      if ((await B.locator('.tile.lkph').count()) !== 3) throw new Error('expected 3 locked tiles');
+      await shot(B, '05-profile-locked');
+    });
+
+    await step('collector tops up and unlocks premium', async () => {
+      await B.locator('.pw [data-act="buy"][data-k="premium"]').click();
+      await B.locator('.sheet h3', { hasText: 'Unlock premium' }).waitFor();
+      await B.locator('.sheet [data-act="pay"][disabled]').waitFor();
+      await B.locator('.sheet [data-act="topup"][data-v="25"]').click();
+      await toast(B, /Added \$25/);
+      await B.locator('.sheet [data-act="pay"]:not([disabled])').click();
+      await B.locator('.sheet h3', { hasText: 'Premium unlocked' }).waitFor();
+      await B.locator('.sheet .rcpt', { hasText: '$8.00' }).waitFor();
+      await shot(B, '06-unlocked');
+      await B.locator('.sheet [data-act="profile"][data-tab="Premium"]').click();
+      await B.locator('.g3 .tile[data-sc="premium"]').first().waitFor();
+      if ((await B.locator('.g3 .tile[data-sc="premium"]').count()) !== 3) throw new Error('premium tiles not visible');
+    });
+
+    await step('viewer opens premium media and steps through', async () => {
+      await B.locator('.g3 .tile[data-sc="premium"]').first().click();
+      await B.locator('.vw .bar', { hasText: 'Premium · 1 of 3' }).waitFor();
+      await B.locator('.vw .tz.r').click();
+      await B.locator('.vw .bar', { hasText: '2 of 3' }).waitFor();
+      await B.locator('.vw [data-act="vclose"]').click();
+    });
+
+    await step('collector pays to message and sends a message', async () => {
+      await B.locator('.row2 [data-act="chat"]').click();
+      await B.locator('.sheet h3', { hasText: 'Unlock messaging' }).waitFor();
+      await B.locator('.sheet [data-act="pay"]').click();
+      await B.locator('.sheet h3', { hasText: 'Messaging unlocked' }).waitFor();
+      await B.locator('.sheet [data-act="chat"]').click();
+      await B.locator('#cin').fill('Hi Ava! Love your work.');
+      await B.locator('.comp .send').click();
+      await B.locator('.bub.me:not(.sending)', { hasText: 'Love your work' }).waitFor();
+      await shot(B, '07-chat');
+      await B.locator('[data-act="back"]').first().click();
+    });
+
+    await step('collector requests a custom photo', async () => {
+      await B.locator('.ptabs [data-v="Custom"]').click();
+      await B.locator('[data-act="custom"]').click();
+      await B.locator('#cnote').fill('A painting of the river at dusk, please');
+      await B.locator('.sheet [data-act="creq"][disabled]').waitFor();
+      await B.locator('.sheet [data-act="topup"][data-v="10"]').click();
+      await toast(B, /Added \$10/);
+      if ((await B.locator('#cnote').inputValue()) !== 'A painting of the river at dusk, please') throw new Error('note lost on redraw');
+      await B.locator('.sheet [data-act="creq"]:not([disabled])').click();
+      await B.locator('.sheet h3', { hasText: 'Request sent' }).waitFor();
+      await B.locator('.sheet [data-act="close"]').click();
+      await B.locator('.rq', { hasText: 'Waiting' }).waitFor();
+    });
+
+    await step('creator sees collect, like and sales in Alerts', async () => {
+      await A.reload();
+      await tab(A, 'alerts');
+      await A.locator('.li', { hasText: 'collected you' }).waitFor();
+      await A.locator('.li', { hasText: 'liked your profile' }).waitFor();
+      await A.locator('.li', { hasText: 'unlocked your premium posts' }).waitFor();
+      await A.locator('.li', { hasText: 'requested a custom photo' }).waitFor();
+      await shot(A, '08-alerts');
+    });
+
+    await step('creator replies in the inbox; collector receives it live', async () => {
+      await B.locator('.row2 [data-act="chat"]').click();
+      await B.locator('.bub.me', { hasText: 'Love your work' }).waitFor();
+      await tab(A, 'inbox');
+      await A.locator('.li', { hasText: 'Love your work' }).click();
+      await A.locator('#cin').fill('Thank you, Ben!');
+      await A.locator('.comp .send').click();
+      await A.locator('.bub.me', { hasText: 'Thank you, Ben!' }).waitFor();
+      await B.locator('.bub.them', { hasText: 'Thank you, Ben!' }).waitFor({ timeout: 12000 });
+      await B.locator('[data-act="back"]').first().click();
+      await A.locator('[data-act="back"]').first().click();
+      await A.locator('h1', { hasText: 'Inbox' }).waitFor();
+    });
+
+    await step('creator delivers the custom request', async () => {
+      await tab(A, 'me');
+      await A.locator('.rowb', { hasText: '1 to deliver' }).click();
+      await A.locator('.rq [data-act="deliver"]').click();
+      await A.locator('#dfile').setInputFiles(path.join(FIX, 'delivery.png'));
+      await A.locator('#dnote').fill('Hope you like it');
+      await A.locator('#dsend').click();
+      await toast(A, /Delivered to Ben Collector/);
+      await A.locator('.sec-t', { hasText: 'Delivered' }).waitFor();
+    });
+
+    await step('creator sees earnings and withdraws (demo)', async () => {
+      await A.locator('[data-act="back"]').first().click();
+      await A.locator('[data-act="go"][data-v="earnings"]').first().click();
+      await A.locator('.card .big', { hasText: '$21.60' }).waitFor();
+      await A.locator('[data-act="withdraw"]').click();
+      await A.locator('[data-act="withdraw"]', { hasText: 'Tap again' }).click();
+      await toast(A, /\$21\.60 withdrawn/);
+      await A.locator('.card .big', { hasText: '$0.00' }).waitFor();
+      await shot(A, '09-earnings');
+    });
+
+    await step('collector gets the delivery', async () => {
+      await B.reload();
+      await tab(B, 'alerts');
+      await B.locator('.li', { hasText: 'delivered your custom photo' }).click();
+      await B.locator('.rq', { hasText: 'Delivered' }).waitFor();
+      await B.locator('.rq .g3 .tile img').first().waitFor();
+      await B.locator('.rq', { hasText: 'Hope you like it' }).waitFor();
+    });
+
+    await step('collector history and wallet are right', async () => {
+      await tab(B, 'me');
+      await B.locator('.rowb', { hasText: '$8.00' }).waitFor();
+      await B.locator('.li', { hasText: `Custom photo from ${aName}` }).waitFor();
+      await B.locator('.card .big', { hasText: '$27.00' }).waitFor();
+      await shot(B, '10-collector-me');
+    });
+
+    await step('collector reports the creator', async () => {
+      await tab(B, 'home');
+      await B.locator(`.slide[data-pid="${aId}"] .lnk`).click();
+      await B.locator('[data-act="person"]').click();
+      await B.locator('.sheet [data-act="report"]').click();
+      await B.locator('.rad input[value="fake"]').check();
+      await B.locator('#rdet').fill('Testing the report flow');
+      await B.locator('#rsend').click();
+      await toast(B, /Thanks/);
+    });
+
+    await step('moderator reviews and dismisses the report', async () => {
+      await M.goto(BASE);
+      await M.locator('[data-act="signin"]').click();
+      await M.locator('#a-email').fill('admin@example.test');
+      await M.locator('#a-pw').fill('admin pass 1');
+      await M.locator('#asub').click();
+      await M.locator('#aerr:not(:empty), nav.tabs, button.choice.a').first().waitFor();
+      const err = (await M.locator('#aerr').count()) ? await M.locator('#aerr').textContent() : '';
+      if (err && /match/.test(err)) {
+        await M.locator('[data-act="authswitch"]').click();
+        await M.locator('#a-name').fill('Admin');
+        await M.locator('#a-email').fill('admin@example.test');
+        await M.locator('#a-pw').fill('admin pass 1');
+        await M.locator('#a-adult').check();
+        await M.locator('#asub').click();
+      }
+      await M.locator('button.choice.a, nav.tabs').first().waitFor();
+      if (await M.locator('button.choice.a').count()) await M.locator('button.choice.a').click();
+      await M.locator('nav.tabs').waitFor();
+      await tab(M, 'me');
+      await M.locator('[data-act="more"]').first().click();
+      await M.locator('.sheet [data-v="admin"]').click();
+      const card = M.locator('.adm', { hasText: aName }).filter({ hasText: 'Testing the report flow' });
+      await card.waitFor();
+      await shot(M, '11-admin');
+      await card.locator('[data-a="dismiss"]').click();
+      await card.waitFor({ state: 'detached' });
+    });
+
+    await step('collector blocks the creator, then unblocks', async () => {
+      await B.locator('[data-act="person"]').click();
+      await B.locator('.sheet [data-act="block"]').click();
+      await B.locator('.sheet [data-act="doblock"]').click();
+      await toast(B, new RegExp(`Blocked ${aName}`));
+      await B.locator('.feed .slide').first().waitFor();
+      if (await B.locator(`.slide[data-pid="${aId}"]`).count()) throw new Error('blocked profile still in feed');
+      await tab(B, 'me');
+      await B.locator('[data-act="more"]').first().click();
+      await B.locator('.sheet [data-act="account"]').click();
+      await B.locator('.sheet [data-act="unblock"]').click();
+      await toast(B, /Unblocked/);
+      await B.keyboard.press('Escape');
+      await tab(B, 'home');
+      await B.locator(`.slide[data-pid="${aId}"]`).waitFor();
+    });
+
+    await step('map shows available people', async () => {
+      await tab(B, 'map');
+      await B.locator(`.pin[data-pid="${aId}"]`).waitFor();
+      await B.locator('.mrow h2', { hasText: 'available' }).waitFor();
+      await shot(B, '12-map');
+    });
+
+    await step('filters and search work', async () => {
+      await tab(B, 'home');
+      await B.locator('[data-act="filters"]').click();
+      await B.locator('.sheet [data-act="ftag"][data-v="Art"]').click();
+      await B.locator('.sheet [data-act="close"]', { hasText: 'Show 1 profile' }).click();
+      if ((await B.locator('.feed .slide').count()) !== 1) throw new Error('filter did not narrow feed');
+      await B.locator('[data-act="filters"]').click();
+      await B.locator('.sheet [data-act="fclear"]').click();
+      await B.keyboard.press('Escape');
+      await B.locator('[data-act="search"]').click();
+      await B.locator('#q').fill('lisbon');
+      await B.locator('#qres .li', { hasText: 'Maya' }).waitFor();
+      await B.locator('#q').press('Escape');
+    });
+
+    await step('collection tab lists collected people', async () => {
+      await B.locator('.ftabs [data-v="collected"]').click();
+      await B.locator('.pc', { hasText: aName }).waitFor();
+    });
+
+    await step('sign out and back in keeps data', async () => {
+      await tab(B, 'me');
+      await B.locator('[data-act="more"]').first().click();
+      await B.locator('.sheet [data-act="account"]').click();
+      await B.locator('.sheet [data-act="signout"]').click();
+      await B.locator('h1.brand').waitFor();
+      await B.reload();
+      await B.locator('[data-act="signin"]').click();
+      await B.locator('#a-email').fill(`ben${run}@example.test`);
+      await B.locator('#a-pw').fill('wrong password');
+      await B.locator('#asub').click();
+      await B.locator('#aerr', { hasText: 'don’t match' }).waitFor();
+      await B.locator('#a-pw').fill('ben password 1');
+      await B.locator('#asub').click();
+      await B.locator('.feed .slide').first().waitFor();
+      await tab(B, 'me');
+      await B.locator('.rowb', { hasText: '$8.00' }).waitFor();
+    });
+
+    await step('session survives a reload', async () => {
+      await A.reload();
+      await A.locator('nav.tabs').waitFor();
+    });
+
+    await step('creator deletes a post from the viewer', async () => {
+      await tab(A, 'me');
+      const before = await A.locator('.g3 .tile[data-sc="all"]').count();
+      await A.locator('.g3 .tile[data-sc="all"]').last().click();
+      await A.locator('.vw [data-act="vdel"]').click();
+      await A.locator('.vw [data-act="vdel"]', { hasText: 'Tap again' }).click();
+      await toast(A, /Post deleted/);
+      await A.waitForFunction((n) => document.querySelectorAll('.g3 .tile[data-sc="all"]').length === n - 1, before);
+    });
+
+    await step('collector deletes their account', async () => {
+      await B.locator('[data-act="more"]').first().click();
+      await B.locator('.sheet [data-act="account"]').click();
+      await B.locator('.sheet [data-act="delopen"]').click();
+      await B.locator('#dpw').fill('ben password 1');
+      await B.locator('#dgo').click();
+      await toast(B, /deleted/);
+      await B.locator('h1.brand').waitFor();
+      await B.reload();
+      await B.locator('h1.brand').waitFor();
+    });
+
+    await step('desktop layout centers the phone column', async () => {
+      await M.goto(BASE);
+      await M.locator('nav.tabs').waitFor();
+      const box = await M.locator('#app').boundingBox();
+      if (!(box.width <= 440 && box.x > 300)) throw new Error('unexpected desktop layout ' + JSON.stringify(box));
+      await shot(M, '13-desktop');
+    });
+  } catch (e) {
+    problems.push('step failed: ' + e.message.split('\n')[0]);
+    await shot(A, 'fail-A').catch(() => {});
+    await shot(B, 'fail-B').catch(() => {});
+    await shot(M, 'fail-M').catch(() => {});
+  } finally {
+    await browser.close();
+  }
+  console.log(`\n${steps} steps run`);
+  if (problems.length) {
+    console.log('PROBLEMS:\n' + [...new Set(problems)].map((p) => ' - ' + p).join('\n'));
+    process.exit(1);
+  }
+  console.log('E2E passed with no console errors');
+})();

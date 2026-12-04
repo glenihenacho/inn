@@ -1,0 +1,381 @@
+// API-level tests against a running server (BASE) backed by Postgres and the mock Blob API.
+// Run: BASE=http://127.0.0.1:3100 VERCEL_BLOB_API_URL=http://127.0.0.1:4555/api/blob node tests/api.test.mjs
+import { uploadPresigned } from '@vercel/blob/client';
+
+const BASE = process.env.BASE || 'http://127.0.0.1:3100';
+const MOCK = process.env.MOCK || 'http://127.0.0.1:4555';
+const run = Date.now().toString(36);
+let passed = 0;
+const failures = [];
+
+function check(name, cond, info) {
+  if (cond) passed++;
+  else {
+    failures.push(name + (info !== undefined ? ` :: ${typeof info === 'string' ? info : JSON.stringify(info).slice(0, 400)}` : ''));
+    console.log('  ✗', name, info !== undefined ? JSON.stringify(info).slice(0, 300) : '');
+  }
+}
+
+class Client {
+  constructor(label) {
+    this.label = label;
+    this.cookie = '';
+  }
+  async req(method, path, body, extraHeaders = {}) {
+    const headers = { origin: BASE, ...extraHeaders };
+    if (this.cookie) headers.cookie = this.cookie;
+    const opts = { method, headers };
+    if (method !== 'GET') {
+      if (!('content-type' in headers)) headers['content-type'] = 'application/json';
+      opts.body = typeof body === 'string' ? body : JSON.stringify(body || {});
+    }
+    const res = await fetch(BASE + '/api/' + path, opts);
+    const sc = res.headers.get('set-cookie');
+    if (sc) {
+      const m = /collect_session=([^;]*)/.exec(sc);
+      if (m) this.cookie = m[1] ? `collect_session=${m[1]}` : '';
+    }
+    let data = null;
+    try {
+      data = await res.json();
+    } catch (e) {
+      data = null;
+    }
+    return { status: res.status, data };
+  }
+  get(p) {
+    return this.req('GET', p);
+  }
+  post(p, b, h) {
+    return this.req('POST', p, b, h);
+  }
+  put(p, b) {
+    return this.req('PUT', p, b);
+  }
+  async upload(name, bytes, type) {
+    return uploadPresigned(name, new Blob([bytes], { type }), {
+      access: 'private',
+      handleUploadUrl: BASE + '/api/upload',
+      contentType: type,
+      headers: { cookie: this.cookie, origin: BASE },
+    });
+  }
+}
+
+const rnd = () => Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2) + 'abcdefgh';
+const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082', 'hex');
+
+async function main() {
+  console.log('API tests against', BASE);
+  const anon = new Client('anon');
+
+  // --- session / auth basics
+  let r = await anon.get('session');
+  check('session signed out', r.status === 200 && r.data.signedIn === false, r);
+  r = await anon.get('state');
+  check('state requires auth', r.status === 401, r);
+  r = await anon.post('auth/signup', { name: 'X', email: 'bad', password: 'password1', adult: true, terms: true });
+  check('signup rejects bad email', r.status === 400, r);
+  r = await anon.post('auth/signup', { name: 'X', email: `x${run}@example.test`, password: 'short', adult: true, terms: true });
+  check('signup rejects short password', r.status === 400, r);
+  r = await anon.post('auth/signup', { name: '', email: `x${run}@example.test`, password: 'password1', adult: true, terms: true });
+  check('signup requires name', r.status === 400, r);
+  r = await anon.post('auth/signup', { name: 'X', email: `x${run}@example.test`, password: 'password1', adult: false, terms: true });
+  check('signup requires 18+', r.status === 400, r);
+  r = await anon.post('auth/signup', { name: 'X', email: `x${run}@example.test`, password: 'password1', adult: true, terms: true }, { origin: 'https://evil.example' });
+  check('cross-origin POST rejected', r.status === 403, r);
+  r = await anon.req('POST', 'auth/login', 'email=a', { 'content-type': 'application/x-www-form-urlencoded' });
+  check('non-JSON POST rejected', r.status === 415, r);
+  r = await anon.get('nope');
+  check('unknown route 404', r.status === 404, r);
+
+  // --- creator A
+  const A = new Client('A');
+  const aEmail = `creator${run}@example.test`;
+  r = await A.post('auth/signup', { name: 'Ava Creator', email: aEmail.toUpperCase(), password: 'correct horse', adult: true, terms: true, role: 'collected' });
+  check('A signup', r.status === 200 && r.data.state && r.data.state.me.email === aEmail, r);
+  check('A has session cookie', !!A.cookie);
+  check('A role collected', r.data.state.prefs.role === 'collected', r.data.state.prefs);
+  check('samples visible', r.data.state.profiles.filter((p) => p.sample).length === 6, r.data.state.profiles.length);
+  const aId = r.data.state.me.id;
+  r = await anon.post('auth/signup', { name: 'Dup', email: aEmail, password: 'password1', adult: true, terms: true });
+  check('duplicate email 409', r.status === 409, r);
+
+  // --- uploads
+  const p1 = `u/${aId}/${rnd()}.png`;
+  const up1 = await A.upload(p1, PNG, 'image/png');
+  check('A presigned upload ok', up1 && up1.pathname === p1, up1);
+  r = await A.post('uploads', { pathname: p1 });
+  check('A register upload', r.status === 200 && r.data.media && r.data.media.id && /^http:\/\/127\.0\.0\.1:4555\/u\//.test(r.data.media.url), r);
+  const m1 = r.data.media.id;
+  const signedUrl = r.data.media.url;
+  const fetched = await fetch(signedUrl);
+  check('signed media URL serves file', fetched.status === 200 && (await fetched.arrayBuffer()).byteLength === PNG.length, fetched.status);
+  const tampered = await fetch(signedUrl.replace(/vercel-blob-signature=[^&]+/, 'vercel-blob-signature=xyz'));
+  check('tampered URL rejected by store', tampered.status === 403, tampered.status);
+  r = await A.post('uploads', { pathname: p1 });
+  check('register is idempotent', r.status === 200 && r.data.media.id === m1, r);
+  let err = null;
+  try {
+    await A.upload(`u/someoneelse/${rnd()}.png`, PNG, 'image/png');
+  } catch (e) {
+    err = e;
+  }
+  check('upload outside own folder refused', !!err);
+  err = null;
+  try {
+    await A.upload(`u/${aId}/${rnd()}.exe`, PNG, 'application/octet-stream');
+  } catch (e) {
+    err = e;
+  }
+  check('unsupported type refused', !!err);
+  err = null;
+  try {
+    await A.upload(`u/${aId}/${rnd()}.png`, PNG, 'image/jpeg');
+  } catch (e) {
+    err = e;
+  }
+  check('content-type mismatch refused by store', !!err);
+  r = await A.post('uploads', { pathname: `u/${aId}/${rnd()}.png` });
+  check('registering a missing upload fails', r.status === 400 && r.data.error.code === 'upload_missing', r);
+  r = await anon.post('upload', { type: 'blob.generate-presigned-url', payload: { pathname: `u/x/${rnd()}.png`, multipart: false, clientPayload: null } });
+  check('upload token requires auth', r.status === 401, r);
+
+  // --- profile
+  const prof = { name: 'Ava', age: 25, city: 'Porto', bio: 'Hi there', interests: ['Art', 'Film'], premiumPrice: 9, msgPrice: 3, customOn: true, customPrice: 20 };
+  r = await A.put('profile', { ...prof, media: [{ art: 5, tier: 'premium' }] });
+  check('profile needs a public post', r.status === 400, r);
+  r = await A.put('profile', { ...prof, age: 17, media: [{ id: m1, tier: 'public' }] });
+  check('profile rejects under 18', r.status === 400, r);
+  r = await A.put('profile', { ...prof, interests: ['a', 'b', 'c', 'd', 'e', 'f'], media: [{ id: m1, tier: 'public' }] });
+  check('profile rejects >5 interests', r.status === 400, r);
+  r = await A.put('profile', { ...prof, media: [{ id: 'm_doesnotexist000', tier: 'public' }] });
+  check('profile rejects unknown media', r.status === 400, r);
+  r = await A.put('profile', { ...prof, premiumPrice: 0, media: [{ id: m1, tier: 'public' }] });
+  check('profile rejects $0 premium', r.status === 400, r);
+  r = await A.put('profile', { ...prof, media: [{ id: m1, tier: 'public' }, { art: 5, tier: 'premium' }, { art: 9, tier: 'public' }] });
+  check('A profile saved', r.status === 200, r);
+  let aProf = r.data && r.data.state.profiles.find((p) => p.id === aId);
+  check('A profile in own state', aProf && aProf.media.length === 3 && aProf.premiumPrice === 9 && aProf.msgPrice === 3, aProf);
+  check('own premium visible to self', aProf && aProf.media[1].locked !== true && aProf.media[1].t === 'art', aProf && aProf.media[1]);
+
+  // --- collector B
+  const B = new Client('B');
+  r = await B.post('auth/signup', { name: 'Ben Collector', email: `collector${run}@example.test`, password: 'password b', adult: true, terms: true, role: 'collector' });
+  check('B signup', r.status === 200, r);
+  const bId = r.data.state.me.id;
+  let bView = r.data.state.profiles.find((p) => p.id === aId);
+  check('B sees A', !!bView, r.data.state.profiles.map((p) => p.id));
+  check('A premium locked for B', bView && bView.media[1].locked === true && !bView.media[1].url && !bView.media[1].id, bView && bView.media[1]);
+  check('A public media has URL for B', bView && /^http/.test(bView.media[0].url), bView && bView.media[0]);
+
+  r = await B.post('collect', { pid: aId, on: true });
+  check('B collects A', r.status === 200 && r.data.state.myCollects.some(([p]) => p === aId), r.data && r.data.state && r.data.state.myCollects);
+  r = await B.post('collect', { pid: bId, on: true });
+  check('cannot collect self', r.status === 400, r);
+  r = await B.post('like', { pid: aId, on: true });
+  check('B likes A', r.status === 200 && r.data.state.profiles.find((p) => p.id === aId).likes === 1, r.status);
+  r = await A.get('state');
+  check('A sees collector B', r.data.collectors.some(([c]) => c === bId) && r.data.names[bId] === 'Ben Collector', { c: r.data.collectors, n: r.data.names });
+  check('A sees like from B', r.data.likesOnMe.some(([l]) => l === bId), r.data.likesOnMe);
+
+  // --- wallet & purchases
+  r = await B.post('purchases', { pid: aId, kind: 'premium', price: 9 });
+  check('insufficient funds 402', r.status === 402, r);
+  r = await B.post('wallet/topup', { amount: 7 });
+  check('odd top-up rejected', r.status === 400, r);
+  r = await B.post('wallet/topup', { amount: 25 });
+  check('top-up 25', r.status === 200 && r.data.state.wallet.balance === 25, r.data && r.data.state && r.data.state.wallet);
+  r = await B.post('purchases', { pid: aId, kind: 'premium', price: 5 });
+  check('stale price 409', r.status === 409 && r.data.error.code === 'price_changed' && r.data.state, r.status);
+  r = await B.post('purchases', { pid: aId, kind: 'premium', price: 9 });
+  check('buy premium', r.status === 200 && r.data.state.wallet.balance === 16 && r.data.purchaseId, r.data && r.data.state && r.data.state.wallet);
+  bView = r.data.state.profiles.find((p) => p.id === aId);
+  check('premium unlocked for B', bView.media[1].locked !== true && bView.media[1].id, bView.media[1]);
+  r = await B.post('purchases', { pid: aId, kind: 'premium', price: 9 });
+  check('premium not charged twice', r.status === 200 && r.data.already === true && r.data.state.wallet.balance === 16, r.data && { a: r.data.already, w: r.data.state && r.data.state.wallet });
+  r = await B.post('purchases', { pid: bId, kind: 'premium', price: 9 });
+  check('cannot buy from self', r.status === 400, r);
+  let capHit = null;
+  for (let i = 0; i < 40; i++) {
+    const t = await B.post('wallet/topup', { amount: 100 });
+    if (t.status !== 200) {
+      capHit = t;
+      break;
+    }
+  }
+  check('wallet cap enforced', capHit && capHit.status === 400 && capHit.data.error.code === 'wallet_limit', capHit);
+  r = await B.get('state');
+  check('wallet never above $1,000', r.data.wallet.balance <= 1000 && r.data.wallet.balance > 900, r.data.wallet.balance);
+
+  // --- messaging rules
+  r = await B.post('messages', { to: aId, text: 'Hi Ava!' });
+  check('B cannot message A before unlocking', r.status === 403, r);
+  r = await A.post('messages', { to: bId, text: 'Thanks for collecting me' });
+  check('A can message collector B', r.status === 200 && r.data.thread.length === 1, r);
+  r = await B.post('messages', { to: aId, text: 'Hi Ava!' });
+  check('B can reply once A wrote', r.status === 200 && r.data.thread.length === 2 && r.data.thread[1].me === true, r);
+  r = await B.post('messages', { to: aId, text: '   ' });
+  check('empty message rejected', r.status === 400, r);
+  r = await B.post('messages', { to: aId, text: 'x'.repeat(501) });
+  check('long message rejected', r.status === 400, r);
+  r = await B.get('thread/' + aId);
+  check('thread endpoint', r.status === 200 && r.data.thread.length === 2, r);
+  r = await B.post('purchases', { pid: aId, kind: 'msg', price: 3 });
+  check('buy messaging', r.status === 200 && r.data.state.buys.some((b) => b.kind === 'msg' && b.pid === aId), r.status);
+
+  // --- custom request & delivery
+  r = await B.post('purchases', { pid: aId, kind: 'custom', price: 20, note: 'hey', mt: 'video' });
+  check('custom needs a real note', r.status === 400, r);
+  r = await B.post('purchases', { pid: aId, kind: 'custom', price: 20, note: 'A sunset photo please', mt: 'photo' });
+  check('custom request bought', r.status === 200 && r.data.purchaseId, r);
+  const reqId = r.data.purchaseId;
+  r = await B.post('deliveries', { purchaseId: reqId, items: [{ art: 3 }] });
+  check('buyer cannot deliver', r.status === 404, r);
+  r = await A.post('deliveries', { purchaseId: reqId, items: [{ id: m1 }] });
+  check('cannot deliver media already on profile', r.status === 400, r);
+  const p2 = `u/${aId}/${rnd()}.png`;
+  await A.upload(p2, PNG, 'image/png');
+  r = await A.post('uploads', { pathname: p2 });
+  const m2 = r.data.media.id;
+  r = await A.post('deliveries', { purchaseId: reqId, items: [{ id: m2 }, { art: 77 }], note: 'Enjoy' });
+  check('A delivers', r.status === 200 && r.data.state.delivBy[reqId] && r.data.state.delivBy[reqId].media.length === 2, r.status);
+  r = await A.post('deliveries', { purchaseId: reqId, items: [{ art: 1 }] });
+  check('cannot deliver twice', r.status === 409, r);
+  r = await B.get('state');
+  const dv = r.data.delivTo[reqId];
+  check('B receives delivery', dv && dv.pid === aId && dv.note === 'Enjoy' && dv.media.length === 2 && /^http/.test(dv.media[0].url), dv);
+
+  // --- earnings
+  r = await A.get('state');
+  const salesTotal = r.data.sales.reduce((s, x) => s + x.amount, 0);
+  check('A sales recorded', r.data.sales.length === 3 && salesTotal === 32, r.data.sales);
+  r = await A.post('wallet/payout', {});
+  check('A payout', r.status === 200 && r.data.state.wallet.payouts.length === 1 && Math.abs(r.data.state.wallet.payouts[0].amount - 25.6) < 0.001, r.data && r.data.state && r.data.state.wallet);
+  r = await A.post('wallet/payout', {});
+  check('no double payout', r.status === 400, r);
+
+  // --- posts, availability, media delete
+  r = await A.post('availability', { on: true });
+  check('availability on', r.status === 200 && r.data.state.profiles.find((p) => p.id === aId).available === true, r.status);
+  r = await A.post('availability', { on: false });
+  check('availability off', r.status === 200 && r.data.state.profiles.find((p) => p.id === aId).available === false, r.status);
+  r = await A.post('posts', { items: [{ art: 11 }, { art: 12 }], tier: 'premium', cap: 'New ones' });
+  check('A posts 2 premium art', r.status === 200 && r.data.state.profiles.find((p) => p.id === aId).media.length === 5, r.status);
+  r = await A.post('posts', { items: Array.from({ length: 8 }, (_, i) => ({ art: 100 + i })), tier: 'public' });
+  check('posting past 12 refused', r.status === 400, r);
+  aProf = (await A.get('state')).data.profiles.find((p) => p.id === aId);
+  const pubIds = aProf.media.filter((m) => m.tier === 'public').map((m) => m.id);
+  r = await A.post('media/delete', { id: pubIds[0] });
+  check('delete a public post', r.status === 200, r);
+  r = await A.post('media/delete', { id: pubIds[1] });
+  check('must keep one public post', r.status === 400, r);
+  r = await B.post('media/delete', { id: pubIds[1] });
+  check('cannot delete others media', r.status === 404, r);
+
+  // --- prefs
+  r = await B.post('prefs', { role: 'collected' });
+  check('prefs role', r.status === 200 && r.data.state.prefs.role === 'collected', r.status);
+  r = await B.post('prefs', { role: 'admin' });
+  check('prefs invalid role', r.status === 400, r);
+  r = await B.post('prefs', { readAt: { [aId]: Date.now() }, seenAlertsAt: Date.now() });
+  check('prefs readAt', r.status === 200 && r.data.state.prefs.readAt[aId] > 0 && r.data.state.prefs.seenAlertsAt > 0, r.status);
+
+  // --- reports & admin
+  r = await B.post('reports', { uid: aId, reason: 'spam', details: 'test report' });
+  check('B reports A', r.status === 200, r);
+  r = await B.post('reports', { uid: aId, reason: 'nonsense' });
+  check('report needs valid reason', r.status === 400, r);
+  r = await B.get('admin/reports');
+  check('non-admin blocked from admin', r.status === 403, r);
+  const Adm = new Client('admin');
+  r = await Adm.post('auth/signup', { name: 'Admin', email: 'admin@example.test', password: 'admin pass 1', adult: true, terms: true });
+  if (r.status === 409) r = await Adm.post('auth/login', { email: 'admin@example.test', password: 'admin pass 1' });
+  check('admin signed in', r.status === 200 && r.data.state.me.isAdmin === true, r.status);
+  r = await Adm.get('admin/reports');
+  const rep = r.data && r.data.reports.find((x) => x.target === aId);
+  check('admin sees report', r.status === 200 && rep && rep.reason === 'spam', r.data);
+  r = await Adm.post('admin/action', { action: 'hide', uid: aId });
+  check('admin hides A', r.status === 200, r);
+  r = await B.get('state');
+  check('hidden profile gone for B', !r.data.profiles.some((p) => p.id === aId), r.data.profiles.map((p) => p.id));
+  r = await A.get('state');
+  check('A sees own hidden flag', r.data.profiles.find((p) => p.id === aId).hidden === true, r.status);
+  r = await B.post('collect', { pid: aId, on: true });
+  check('cannot collect hidden profile', r.status === 404, r);
+  r = await Adm.post('admin/action', { action: 'unhide', uid: aId });
+  check('admin unhides A', r.status === 200, r);
+  r = await Adm.get('admin/reports');
+  check('report resolved after action', !r.data.reports.some((x) => x.target === aId), r.data.reports);
+
+  // --- blocks
+  r = await B.post('blocks', { uid: aId, on: true });
+  check('B blocks A', r.status === 200 && r.data.state.blocked.includes(aId) && !r.data.state.profiles.some((p) => p.id === aId) && !r.data.state.threads[aId], r.status);
+  r = await A.get('state');
+  check('A no longer sees B', !r.data.collectors.some(([c]) => c === bId) && !r.data.threads[bId], { c: r.data.collectors, t: Object.keys(r.data.threads) });
+  r = await A.post('messages', { to: bId, text: 'hello?' });
+  check('A cannot message blocker', r.status === 403, r);
+  r = await B.post('blocks', { uid: aId, on: false });
+  check('B unblocks A', r.status === 200 && r.data.state.profiles.some((p) => p.id === aId), r.status);
+
+  // --- sessions
+  r = await A.post('auth/logout', {});
+  check('logout', r.status === 200 && !A.cookie, r);
+  r = await A.get('state');
+  check('logged out state 401', r.status === 401, r);
+  r = await A.post('auth/login', { email: aEmail, password: 'wrong password' });
+  check('wrong password 401', r.status === 401, r);
+  r = await A.post('auth/login', { email: aEmail, password: 'correct horse' });
+  check('login works', r.status === 200 && r.data.state.me.id === aId, r.status);
+  r = await A.post('account/password', { current: 'nope', next: 'new password 2' });
+  check('password change needs current', r.status === 401, r);
+  r = await A.post('account/password', { current: 'correct horse', next: 'new password 2' });
+  check('password changed', r.status === 200, r);
+
+  // --- banned accounts
+  const C = new Client('C');
+  r = await C.post('auth/signup', { name: 'Spammer', email: `spam${run}@example.test`, password: 'spam spam 1', adult: true, terms: true });
+  const cId = r.data.state.me.id;
+  r = await Adm.post('admin/action', { action: 'ban', uid: cId });
+  check('admin bans C', r.status === 200, r);
+  r = await C.get('state');
+  check('banned session dropped', r.status === 401 || r.status === 403, r);
+  r = await C.post('auth/login', { email: `spam${run}@example.test`, password: 'spam spam 1' });
+  check('banned cannot log in', r.status === 403, r);
+
+  // --- rate limiting
+  let limited = false;
+  for (let i = 0; i < 12; i++) {
+    const t = await anon.post('auth/login', { email: `nobody${run}@example.test`, password: 'whatever1' });
+    if (t.status === 429) {
+      limited = true;
+      break;
+    }
+  }
+  check('login attempts rate limited', limited);
+
+  // --- account deletion
+  const statsBefore = await (await fetch(MOCK + '/__stats')).json();
+  r = await A.post('account/delete', { password: 'wrong' });
+  check('delete needs password', r.status === 401, r);
+  r = await A.post('account/delete', { password: 'new password 2' });
+  check('A deleted', r.status === 200, r);
+  const statsAfter = await (await fetch(MOCK + '/__stats')).json();
+  check('A blobs removed', !statsAfter.pathnames.some((p) => p.startsWith(`u/${aId}/`)), { before: statsBefore.pathnames.length, after: statsAfter.pathnames });
+  r = await B.get('state');
+  check('B purchases kept without seller', r.data.buys.length >= 3 && r.data.buys.every((b) => b.pid === null), r.data.buys);
+  check('A gone from B view', !r.data.profiles.some((p) => p.id === aId) && !r.data.threads[aId], r.status);
+  r = await A.get('state');
+  check('deleted account signed out', r.status === 401, r);
+
+  console.log(`\n${passed} passed, ${failures.length} failed`);
+  if (failures.length) {
+    console.log(failures.map((f) => ' - ' + f).join('\n'));
+    process.exit(1);
+  }
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

@@ -1,0 +1,38 @@
+# Collect
+
+Full-screen profiles, one person at a time. Collectors browse, collect (free), like, unlock premium posts, pay to message and request custom photos or videos. People who want to be collected post photos and videos, switch on Available, deliver requests and see earnings.
+
+**Payments are demo-only.** Wallet top-ups, unlocks, earnings and payouts are simulated; no real money moves.
+
+## Stack
+
+- Next.js 16 (App Router) on Vercel, Node 22
+- Postgres (Neon via the Vercel Marketplace) with `pg`; the schema is created automatically on first request and six sample profiles are seeded
+- Vercel Blob (private store) for photos and videos: browsers upload directly with presigned URLs; media is served with short-lived signed URLs
+- Email + password accounts (scrypt hashes, HttpOnly session cookies), rate limits, report/block, moderator tools
+
+## Setup on Vercel
+
+1. **Storage → Create Database → Neon** (free plan), connect it to this project. It adds `DATABASE_URL`.
+2. **Storage → Create → Blob**, choose **Private** access, connect it to this project.
+3. Optional: add `ADMIN_EMAILS` (comma-separated) to give those accounts the **Reports** screen (Me → Options → Reports).
+4. Redeploy.
+
+Optional env var `BLOB_ACCESS=public` if you use a public Blob store instead.
+
+## Layout
+
+- `src/client/app.js` – the whole single-page UI (vanilla JS)
+- `src/server/` – API: `routes.js` (all endpoints), `state.js`, `schema.js`, `auth.js`, `storage.js`, `db.js`
+- `app/` – Next.js shell, `/terms`, `/privacy`, `app/api/[...path]/route.js`
+
+## Tests
+
+With local Postgres and the mock Blob server (`node tests/mock-blob.mjs`):
+
+```bash
+NEXT_PUBLIC_VERCEL_BLOB_API_URL=http://127.0.0.1:4555/api/blob npx next build
+DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/collect_test BLOB_READ_WRITE_TOKEN=vercel_blob_rw_localstore_secret123 VERCEL_BLOB_API_URL=http://127.0.0.1:4555/api/blob BLOB_TEST_CDN_ORIGIN=http://127.0.0.1:4555 ADMIN_EMAILS=admin@example.test npx next start -p 3100
+BASE=http://127.0.0.1:3100 VERCEL_BLOB_API_URL=http://127.0.0.1:4555/api/blob node tests/api.test.mjs
+BASE=http://127.0.0.1:3100 node tests/e2e.test.cjs
+```

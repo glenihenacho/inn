@@ -1,0 +1,731 @@
+import { q, tx, hasDatabase } from './db.js';
+import { ensureSchema } from './schema.js';
+import { HttpError, bad, json, readJson, checkOrigin, clientIp, background } from './http.js';
+import {
+  newId,
+  hashPassword,
+  verifyPassword,
+  createSession,
+  destroySession,
+  clearCookieHeader,
+  sessionUser,
+  requireUser,
+  isAdmin,
+} from './auth.js';
+import { rateLimit } from './ratelimit.js';
+import { handleUploadRequest, uploadRule, inspectUpload, deleteBlobs, mediaUrls, storageConfigured, BLOB_ACCESS } from './storage.js';
+import { buildState } from './state.js';
+import { text, oneLine, int, bool, id, oneOf, normEmail } from './validate.js';
+
+const MAX_MEDIA = 12;
+const MAX_DELIVERY = 6;
+const AVAIL_MS = 4 * 3600e3;
+const WALLET_CAP_CENTS = 100000; // $1,000 demo-wallet ceiling
+const TOPUPS = [10, 25, 50, 100];
+const REPORT_REASONS = ['spam', 'fake', 'inappropriate', 'underage', 'harassment', 'other'];
+
+const withState = async (user, extra = {}, headers = {}) => json({ ok: true, ...extra, state: await buildState(user) }, 200, headers);
+
+// ---- helpers --------------------------------------------------------------------------------
+
+async function blockedEither(a, b, c = null) {
+  const r = await (c || { query: q }).query(
+    'select 1 from blocks where (blocker_id = $1 and blocked_id = $2) or (blocker_id = $2 and blocked_id = $1) limit 1',
+    [a, b]
+  );
+  return r.rows.length > 0;
+}
+
+/** A profile someone else can interact with (exists, not hidden, owner not banned, not blocked). */
+async function visibleProfile(viewerId, pid) {
+  id(pid, 'profile');
+  if (pid === viewerId) throw bad('That’s your own profile.');
+  const r = await q(
+    `select p.user_id, p.premium_price, p.msg_price, p.custom_on, p.custom_price
+       from profiles p join users u on u.id = p.user_id
+      where p.user_id = $1 and p.hidden_at is null and u.banned_at is null`,
+    [pid]
+  );
+  if (!r.rows.length || (await blockedEither(viewerId, pid))) throw new HttpError(404, 'not_found', 'This profile is no longer available.');
+  return r.rows[0];
+}
+
+async function canMessage(uid, oid) {
+  if (!oid || oid === uid) return false;
+  const r = await q(
+    `select
+       (select banned_at is null from users where id = $2) as active,
+       exists(select 1 from messages where sender_id = $2 and recipient_id = $1) as they_wrote,
+       exists(select 1 from messages where sender_id = $1 and recipient_id = $2) as i_wrote,
+       (select msg_price from profiles where user_id = $2) as msg_price,
+       (select hidden_at is not null from profiles where user_id = $2) as hidden,
+       exists(select 1 from purchases where buyer_id = $1 and seller_id = $2 and kind = 'msg') as unlocked,
+       exists(select 1 from collects where collector_id = $2 and profile_id = $1) as they_collected,
+       exists(select 1 from purchases where buyer_id = $2 and seller_id = $1) as they_bought,
+       exists(select 1 from blocks where (blocker_id = $1 and blocked_id = $2) or (blocker_id = $2 and blocked_id = $1)) as blocked`,
+    [uid, oid]
+  );
+  const x = r.rows[0];
+  if (!x || x.active !== true || x.blocked) return false;
+  if (x.they_wrote) return true;
+  if (x.msg_price !== null && x.msg_price !== undefined) {
+    if (x.hidden) return x.i_wrote;
+    return x.msg_price === 0 || x.unlocked;
+  }
+  return x.they_collected || x.they_bought || x.i_wrote;
+}
+
+async function threadFor(uid, oid) {
+  const r = await q(
+    `select id, sender_id, body, created_at from messages
+      where (sender_id = $1 and recipient_id = $2) or (sender_id = $2 and recipient_id = $1)
+      order by id desc limit 200`,
+    [uid, oid]
+  );
+  return r.rows.reverse().map((m) => ({ id: Number(m.id), t: new Date(m.created_at).getTime(), m: m.body, me: m.sender_id === uid }));
+}
+
+/** Validates [{id}|{art}] items against the user's own unattached uploads. */
+async function claimItems(c, uid, items, max, allowProfile) {
+  if (!Array.isArray(items) || !items.length) throw bad('Add at least one photo or video.');
+  if (items.length > max) throw bad('That’s the most you can add here.');
+  const ids = items.filter((x) => x && typeof x === 'object' && x.id != null).map((x) => id(x.id, 'media'));
+  if (new Set(ids).size !== ids.length) throw bad('Each photo or video can only be added once.');
+  const places = allowProfile ? ['pending', 'profile'] : ['pending'];
+  const owned = new Map();
+  if (ids.length) {
+    const r = await c.query(
+      `select id, placement from media where owner_id = $1 and id = any($2::text[]) and placement = any($3::text[]) for update`,
+      [uid, ids, places]
+    );
+    for (const row of r.rows) owned.set(row.id, row);
+  }
+  return items.map((x) => {
+    if (!x || typeof x !== 'object') throw bad('Invalid item.');
+    if (x.id != null) {
+      if (!owned.has(x.id)) throw bad('One of your uploads is missing. Remove it and try again.', 'media_missing');
+      return { id: x.id };
+    }
+    return { art: int(x.art, 0, 2147483647, 'Invalid sample art.') };
+  });
+}
+
+async function cleanupPending(uid) {
+  const r = await q(
+    `delete from media where owner_id = $1 and placement = 'pending' and created_at < now() - interval '1 day' returning pathname`,
+    [uid]
+  );
+  await deleteBlobs(r.rows.map((x) => x.pathname));
+}
+
+// ---- handlers -------------------------------------------------------------------------------
+
+const routes = {};
+const route = (method, path, fn, opts = {}) => {
+  routes[`${method} ${path}`] = { fn, ...opts };
+};
+
+route('GET', 'session', async (req) => {
+  if (!hasDatabase()) return json({ setupRequired: true, storage: storageConfigured() });
+  await ensureSchema();
+  const s = await sessionUser(req);
+  if (!s.user) {
+    const headers = s.stale || s.banned ? { 'set-cookie': clearCookieHeader(req) } : {};
+    return json({ signedIn: false, banned: !!s.banned, storage: storageConfigured() }, 200, headers);
+  }
+  return json({ signedIn: true, state: await buildState(s.user) }, 200, s.setCookie ? { 'set-cookie': s.setCookie } : {});
+});
+
+route('GET', 'state', async (req) => {
+  const s = await requireUser(req);
+  return json(await buildState(s.user), 200, s.setCookie ? { 'set-cookie': s.setCookie } : {});
+});
+
+route('GET', 'thread', async (req, params) => {
+  const { user } = await requireUser(req);
+  const oid = id(params[0], 'person');
+  if (await blockedEither(user.id, oid)) return json({ ok: true, oid, thread: [] });
+  return json({ ok: true, oid, thread: await threadFor(user.id, oid) });
+});
+
+// Auth ---------------------------------------------------------------------------------------
+
+route('POST', 'auth/signup', async (req, _p, body) => {
+  const ip = clientIp(req);
+  await rateLimit(`signup:${ip}`, 10, 3600, 'Too many sign-ups from here. Try again later.');
+  const email = normEmail(body.email);
+  const password = typeof body.password === 'string' ? body.password : '';
+  if (password.length < 8) throw bad('Use a password with at least 8 characters.');
+  if (password.length > 200) throw bad('That password is too long.');
+  const name = oneLine(body.name, 40, { required: true, label: 'Your name' });
+  if (body.adult !== true) throw bad('You need to be 18 or older to use Collect.');
+  if (body.terms !== true) throw bad('Please agree to the Terms and Privacy Policy.');
+  const role = body.role === 'collector' || body.role === 'collected' ? body.role : null;
+  const hash = await hashPassword(password);
+  const uid = newId('u_');
+  const r = await q(
+    `insert into users (id, email, password_hash, display_name, role) values ($1, $2, $3, $4, $5)
+     on conflict (email) do nothing returning id`,
+    [uid, email, hash, name, role]
+  );
+  if (!r.rows.length) throw new HttpError(409, 'email_taken', 'An account with that email already exists. Sign in instead.');
+  const cookie = await createSession(req, uid);
+  return json({ ok: true, state: await buildState({ id: uid }) }, 200, { 'set-cookie': cookie });
+});
+
+route('POST', 'auth/login', async (req, _p, body) => {
+  const ip = clientIp(req);
+  const email = normEmail(body.email);
+  const password = typeof body.password === 'string' ? body.password.slice(0, 200) : '';
+  await rateLimit(`login-ip:${ip}`, 40, 900, 'Too many sign-in attempts. Wait 15 minutes and try again.');
+  await rateLimit(`login:${email}`, 10, 900, 'Too many sign-in attempts. Wait 15 minutes and try again.');
+  const r = await q('select id, password_hash, banned_at from users where email = $1', [email]);
+  const row = r.rows[0];
+  const ok = await verifyPassword(password, row ? row.password_hash : null);
+  if (!row || !ok) throw new HttpError(401, 'invalid_credentials', 'That email and password don’t match.');
+  if (row.banned_at) throw new HttpError(403, 'banned', 'This account has been suspended.');
+  const cookie = await createSession(req, row.id);
+  return json({ ok: true, state: await buildState({ id: row.id }) }, 200, { 'set-cookie': cookie });
+});
+
+route('POST', 'auth/logout', async (req) => {
+  await destroySession(req);
+  return json({ ok: true }, 200, { 'set-cookie': clearCookieHeader(req) });
+});
+
+route('POST', 'account/password', async (req, _p, body) => {
+  const { user } = await requireUser(req);
+  await rateLimit(`pw:${user.id}`, 10, 900);
+  const r = await q('select password_hash from users where id = $1', [user.id]);
+  if (!(await verifyPassword(typeof body.current === 'string' ? body.current.slice(0, 200) : '', r.rows[0] && r.rows[0].password_hash))) {
+    throw new HttpError(401, 'invalid_credentials', 'Your current password isn’t right.');
+  }
+  const next = typeof body.next === 'string' ? body.next : '';
+  if (next.length < 8) throw bad('Use a new password with at least 8 characters.');
+  if (next.length > 200) throw bad('That password is too long.');
+  await q('update users set password_hash = $2 where id = $1', [user.id, await hashPassword(next)]);
+  return json({ ok: true });
+});
+
+route('POST', 'account/delete', async (req, _p, body) => {
+  const { user } = await requireUser(req);
+  await rateLimit(`del:${user.id}`, 10, 900);
+  const r = await q('select password_hash from users where id = $1', [user.id]);
+  if (!(await verifyPassword(typeof body.password === 'string' ? body.password.slice(0, 200) : '', r.rows[0] && r.rows[0].password_hash))) {
+    throw new HttpError(401, 'invalid_credentials', 'That password isn’t right.');
+  }
+  const files = await q('select pathname from media where owner_id = $1 and pathname is not null', [user.id]);
+  await q('delete from users where id = $1', [user.id]);
+  await deleteBlobs(files.rows.map((x) => x.pathname));
+  return json({ ok: true }, 200, { 'set-cookie': clearCookieHeader(req) });
+});
+
+// Preferences ----------------------------------------------------------------------------------
+
+route('POST', 'prefs', async (req, _p, body) => {
+  const { user } = await requireUser(req);
+  await rateLimit(`prefs:${user.id}`, 900, 3600);
+  if (body.role !== undefined) {
+    oneOf(body.role, ['collector', 'collected'], 'Invalid side.');
+    await q('update users set role = $2 where id = $1', [user.id, body.role]);
+  }
+  if (body.seenAlertsAt !== undefined) {
+    const t = Math.min(Date.now(), Math.max(0, Number(body.seenAlertsAt) || 0));
+    await q(
+      `update users set seen_alerts_at = greatest(coalesce(seen_alerts_at, to_timestamp(0)), to_timestamp($2::double precision / 1000)) where id = $1`,
+      [user.id, t]
+    );
+  }
+  if (body.readAt !== undefined) {
+    if (!body.readAt || typeof body.readAt !== 'object' || Array.isArray(body.readAt)) throw bad('Invalid read marker.');
+    const entries = Object.entries(body.readAt).slice(0, 50);
+    for (const [oid, t] of entries) {
+      id(oid, 'person');
+      const when = Math.min(Date.now(), Math.max(0, Number(t) || 0));
+      await q(
+        `insert into thread_reads (user_id, other_id, read_at)
+         select $1, u.id, to_timestamp($3::double precision / 1000) from users u where u.id = $2
+         on conflict (user_id, other_id) do update set read_at = greatest(thread_reads.read_at, excluded.read_at)`,
+        [user.id, oid, when]
+      );
+    }
+  }
+  return withState(user);
+});
+
+// Profile & media ------------------------------------------------------------------------------
+
+route('PUT', 'profile', async (req, _p, body) => {
+  const { user } = await requireUser(req);
+  await rateLimit(`profile:${user.id}`, 60, 3600);
+  const name = oneLine(body.name, 40, { required: true, label: 'Display name' });
+  const age = int(body.age, 18, 99, 'You need to be 18 or over.');
+  const city = oneLine(body.city, 40, { required: true, label: 'City' });
+  const bio = text(body.bio, 200, { label: 'Bio' });
+  if (body.interests !== undefined && !Array.isArray(body.interests)) throw bad('Invalid interests.');
+  const interests = [...new Set((body.interests || []).map((x) => oneLine(x, 24, { required: true, label: 'Interest' })))];
+  if (interests.length > 5) throw bad('Pick up to five interests.');
+  const premium = int(body.premiumPrice, 1, 500, 'Set a premium price from $1 to $500.');
+  const msg = body.msgPrice === 0 || body.msgPrice === '0' ? 0 : int(body.msgPrice, 1, 500, 'Set a message price from $1 to $500.');
+  const customOn = bool(body.customOn);
+  const custom = customOn ? int(body.customPrice, 1, 1000, 'Set a custom price from $1 to $1,000.') : null;
+  if (!Array.isArray(body.media)) throw bad('Add at least one public photo, video or sample art.');
+  const tiers = body.media.map((m) => (m && m.tier === 'premium' ? 'premium' : 'public'));
+  if (!tiers.includes('public')) throw bad('Add at least one public photo, video or sample art.');
+
+  const removed = await tx(async (c) => {
+    const items = await claimItems(c, user.id, body.media, MAX_MEDIA, true);
+    await c.query(
+      `insert into profiles (user_id, name, age, city, bio, interests, premium_price, msg_price, custom_on, custom_price, pos_x, pos_y)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, coalesce($10, 25), $11, $12)
+       on conflict (user_id) do update set
+         name = excluded.name, age = excluded.age, city = excluded.city, bio = excluded.bio, interests = excluded.interests,
+         premium_price = excluded.premium_price, msg_price = excluded.msg_price, custom_on = excluded.custom_on,
+         custom_price = coalesce($10, profiles.custom_price), updated_at = now()`,
+      [user.id, name, age, city, bio, interests, premium, msg, customOn, custom, 0.12 + Math.random() * 0.76, 0.14 + Math.random() * 0.42]
+    );
+    const keep = [];
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (it.id) {
+        await c.query(`update media set placement = 'profile', position = $3, tier = $4 where id = $1 and owner_id = $2`, [it.id, user.id, i, tiers[i]]);
+        keep.push(it.id);
+      } else {
+        const mid = newId('m_');
+        await c.query(
+          `insert into media (id, owner_id, kind, seed, tier, placement, position) values ($1, $2, 'art', $3, $4, 'profile', $5)`,
+          [mid, user.id, it.art, tiers[i], i]
+        );
+        keep.push(mid);
+      }
+    }
+    const gone = await c.query(
+      `delete from media where owner_id = $1 and placement = 'profile' and not (id = any($2::text[])) returning pathname`,
+      [user.id, keep]
+    );
+    await c.query(`update users set role = 'collected' where id = $1`, [user.id]);
+    return gone.rows.map((x) => x.pathname);
+  });
+  await deleteBlobs(removed);
+  return withState(user);
+});
+
+route('POST', 'posts', async (req, _p, body) => {
+  const { user } = await requireUser(req);
+  await rateLimit(`posts:${user.id}`, 60, 3600);
+  const tier = body.tier === 'premium' ? 'premium' : 'public';
+  const cap = oneLine(body.cap, 140, { label: 'Caption' });
+  await tx(async (c) => {
+    const p = await c.query('select 1 from profiles where user_id = $1 for update', [user.id]);
+    if (!p.rows.length) throw bad('Set up your profile first.', 'no_profile');
+    const n = await c.query(`select count(*)::int as n, coalesce(max(position), -1) as top from media where owner_id = $1 and placement = 'profile'`, [user.id]);
+    const room = MAX_MEDIA - n.rows[0].n;
+    if (room <= 0) throw bad('Your profile is full. Delete a post to add a new one.');
+    const items = await claimItems(c, user.id, body.items, Math.min(room, MAX_MEDIA), false);
+    let pos = n.rows[0].top + 1;
+    for (const it of items) {
+      if (it.id) {
+        await c.query(
+          `update media set placement = 'profile', position = $3, tier = $4, caption = $5, created_at = now() where id = $1 and owner_id = $2`,
+          [it.id, user.id, pos++, tier, cap]
+        );
+      } else {
+        await c.query(
+          `insert into media (id, owner_id, kind, seed, tier, caption, placement, position) values ($1, $2, 'art', $3, $4, $5, 'profile', $6)`,
+          [newId('m_'), user.id, it.art, tier, cap, pos++]
+        );
+      }
+    }
+    await c.query('update profiles set updated_at = now() where user_id = $1', [user.id]);
+  });
+  return withState(user);
+});
+
+route('POST', 'media/delete', async (req, _p, body) => {
+  const { user } = await requireUser(req);
+  const mid = id(body.id, 'post');
+  const path = await tx(async (c) => {
+    const r = await c.query(`select id, tier, pathname from media where id = $1 and owner_id = $2 and placement = 'profile' for update`, [mid, user.id]);
+    if (!r.rows.length) throw new HttpError(404, 'not_found', 'That post is already gone.');
+    const m = r.rows[0];
+    if (m.tier === 'public') {
+      const n = await c.query(`select count(*)::int as n from media where owner_id = $1 and placement = 'profile' and tier = 'public'`, [user.id]);
+      if (n.rows[0].n < 2) throw bad('Keep at least one public post on your profile.');
+    }
+    await c.query('delete from media where id = $1', [mid]);
+    await c.query('update profiles set updated_at = now() where user_id = $1', [user.id]);
+    return m.pathname;
+  });
+  await deleteBlobs([path]);
+  return withState(user);
+});
+
+route('POST', 'availability', async (req, _p, body) => {
+  const { user } = await requireUser(req);
+  const on = bool(body.on);
+  const r = await q(
+    on
+      ? `update profiles set available_since = now(), available_until = now() + make_interval(secs => $2::double precision), updated_at = now() where user_id = $1 returning user_id`
+      : `update profiles set available_until = null, updated_at = now() where user_id = $1 and $2::double precision >= 0 returning user_id`,
+    [user.id, AVAIL_MS / 1000]
+  );
+  if (!r.rows.length) throw bad('Set up your profile first.', 'no_profile');
+  return withState(user);
+});
+
+// Uploads ----------------------------------------------------------------------------------------
+
+route('POST', 'upload', async (req, _p, body) => {
+  const { user } = await requireUser(req);
+  await rateLimit(`upload:${user.id}`, 150, 3600, 'You’ve uploaded a lot in the last hour. Try again later.');
+  return json(await handleUploadRequest(req, body, user.id));
+});
+
+route('POST', 'uploads', async (req, _p, body) => {
+  const { user } = await requireUser(req);
+  const rule = uploadRule(body.pathname, user.id);
+  const pathname = body.pathname;
+  const existing = await q('select id, owner_id, kind, pathname, url, seed, caption, tier, created_at from media where pathname = $1', [pathname]);
+  let row = existing.rows[0];
+  if (row && row.owner_id !== user.id) throw new HttpError(403, 'forbidden', 'Invalid upload.');
+  if (!row) {
+    const info = await inspectUpload(pathname);
+    const ct = String(info.contentType || '').split(';')[0].trim().toLowerCase();
+    if (ct !== rule.type) {
+      await deleteBlobs([pathname]);
+      throw bad('That file type isn’t supported. Use JPEG, PNG, WebP, GIF, MP4, WebM or MOV.', 'unsupported_type');
+    }
+    if (info.size > rule.max) {
+      await deleteBlobs([pathname]);
+      throw bad('That file is too large.', 'too_large');
+    }
+    const ins = await q(
+      `insert into media (id, owner_id, kind, pathname, url, content_type, size_bytes, placement)
+       values ($1, $2, $3, $4, $5, $6, $7, 'pending')
+       on conflict (pathname) do nothing
+       returning id, owner_id, kind, pathname, url, seed, caption, tier, created_at`,
+      [newId('m_'), user.id, rule.kind, pathname, info.url, ct, info.size]
+    );
+    row = ins.rows[0] || (await q('select id, owner_id, kind, pathname, url, seed, caption, tier, created_at from media where pathname = $1', [pathname])).rows[0];
+    if (!row || row.owner_id !== user.id) throw new HttpError(403, 'forbidden', 'Invalid upload.');
+    background(cleanupPending(user.id), 'uploads cleanup');
+  }
+  const urls = await mediaUrls([row]);
+  return json({
+    ok: true,
+    media: { id: row.id, t: row.kind, seed: 0, at: new Date(row.created_at).getTime(), cap: '', tier: 'public', url: urls.get(row.id) || null },
+  });
+});
+
+// Collect & like -------------------------------------------------------------------------------
+
+route('POST', 'collect', async (req, _p, body) => {
+  const { user } = await requireUser(req);
+  await rateLimit(`collect:${user.id}`, 300, 3600);
+  if (bool(body.on)) {
+    await visibleProfile(user.id, body.pid);
+    await q('insert into collects (collector_id, profile_id) values ($1, $2) on conflict do nothing', [user.id, body.pid]);
+  } else {
+    id(body.pid, 'profile');
+    await q('delete from collects where collector_id = $1 and profile_id = $2', [user.id, body.pid]);
+  }
+  return withState(user);
+});
+
+route('POST', 'like', async (req, _p, body) => {
+  const { user } = await requireUser(req);
+  await rateLimit(`like:${user.id}`, 600, 3600);
+  if (bool(body.on)) {
+    await visibleProfile(user.id, body.pid);
+    await q('insert into likes (liker_id, profile_id) values ($1, $2) on conflict do nothing', [user.id, body.pid]);
+  } else {
+    id(body.pid, 'profile');
+    await q('delete from likes where liker_id = $1 and profile_id = $2', [user.id, body.pid]);
+  }
+  return withState(user);
+});
+
+// Money (demo) -----------------------------------------------------------------------------------
+
+route('POST', 'wallet/topup', async (req, _p, body) => {
+  const { user } = await requireUser(req);
+  await rateLimit(`topup:${user.id}`, 40, 3600);
+  const amount = Number(body.amount);
+  if (!TOPUPS.includes(amount)) throw bad('Choose $10, $25, $50 or $100.');
+  const cents = amount * 100;
+  await tx(async (c) => {
+    const r = await c.query(
+      `update users set balance_cents = balance_cents + $2 where id = $1 and balance_cents + $2 <= $3 returning balance_cents`,
+      [user.id, cents, WALLET_CAP_CENTS]
+    );
+    if (!r.rows.length) throw bad('Demo wallets hold up to $1,000. Spend some before adding more.', 'wallet_limit');
+    await c.query(`insert into wallet_tx (id, user_id, kind, amount_cents) values ($1, $2, 'topup', $3)`, [newId('w_'), user.id, cents]);
+  });
+  return withState(user);
+});
+
+route('POST', 'purchases', async (req, _p, body) => {
+  const { user } = await requireUser(req);
+  await rateLimit(`buy:${user.id}`, 60, 3600);
+  const kind = oneOf(body.kind, ['premium', 'msg', 'custom'], 'Invalid purchase.');
+  const p = await visibleProfile(user.id, body.pid);
+  let price;
+  let note = '';
+  let mt = 'photo';
+  if (kind === 'premium') price = p.premium_price;
+  else if (kind === 'msg') {
+    price = p.msg_price;
+    if (!(price > 0)) throw bad('Messaging is free with this person.', 'free');
+  } else {
+    if (!p.custom_on) throw bad('They aren’t taking custom requests right now.', 'custom_off');
+    price = p.custom_price;
+    note = text(body.note, 300, { label: 'Your request' });
+    if (note.length < 5) throw bad('Describe what you’d like in a sentence or two.');
+    mt = body.mt === 'video' ? 'video' : 'photo';
+  }
+  if (Number(body.price) !== price) {
+    throw new HttpError(409, 'price_changed', `The price is now $${price}. Check it and try again.`, { state: await buildState(user) });
+  }
+  const cents = price * 100;
+  const result = await tx(async (c) => {
+    const pid = newId('p_');
+    const ins = await c.query(
+      `insert into purchases (id, buyer_id, seller_id, kind, amount_cents, note, media_type) values ($1, $2, $3, $4, $5, $6, $7)
+       on conflict do nothing returning id`,
+      [pid, user.id, body.pid, kind, cents, note, mt]
+    );
+    if (!ins.rows.length) {
+      const ex = await c.query('select id from purchases where buyer_id = $1 and seller_id = $2 and kind = $3', [user.id, body.pid, kind]);
+      return { id: ex.rows[0] ? ex.rows[0].id : null, already: true };
+    }
+    const debit = await c.query(
+      'update users set balance_cents = balance_cents - $2 where id = $1 and balance_cents >= $2 returning balance_cents',
+      [user.id, cents]
+    );
+    if (!debit.rows.length) throw new HttpError(402, 'insufficient_funds', 'Add funds to your wallet to continue.');
+    return { id: pid, already: false };
+  });
+  return withState(user, { purchaseId: result.id, already: result.already });
+});
+
+route('POST', 'wallet/payout', async (req) => {
+  const { user } = await requireUser(req);
+  await rateLimit(`payout:${user.id}`, 20, 3600);
+  await tx(async (c) => {
+    await c.query('select id from users where id = $1 for update', [user.id]);
+    const r = await c.query(
+      `select
+         coalesce((select sum(floor(amount_cents * 80 / 100)) from purchases where seller_id = $1), 0)::bigint as earned,
+         coalesce((select sum(amount_cents) from wallet_tx where user_id = $1 and kind = 'payout'), 0)::bigint as paid`,
+      [user.id]
+    );
+    const avail = r.rows[0].earned - r.rows[0].paid;
+    if (!(avail > 0)) throw bad('There’s nothing to withdraw yet.');
+    await c.query(`insert into wallet_tx (id, user_id, kind, amount_cents) values ($1, $2, 'payout', $3)`, [newId('w_'), user.id, avail]);
+  });
+  return withState(user);
+});
+
+// Messages -----------------------------------------------------------------------------------------
+
+route('POST', 'messages', async (req, _p, body) => {
+  const { user } = await requireUser(req);
+  const to = id(body.to, 'person');
+  const msg = text(body.text, 500, { required: true, label: 'Message' });
+  await rateLimit(`msg:${user.id}`, 40, 60, 'You’re sending messages too quickly. Wait a moment.');
+  if (!(await canMessage(user.id, to))) {
+    throw new HttpError(403, 'cannot_message', 'You can’t message this person yet.');
+  }
+  await q('insert into messages (sender_id, recipient_id, body) values ($1, $2, $3)', [user.id, to, msg]);
+  return json({ ok: true, oid: to, thread: await threadFor(user.id, to) });
+});
+
+// Custom deliveries ----------------------------------------------------------------------------------
+
+route('POST', 'deliveries', async (req, _p, body) => {
+  const { user } = await requireUser(req);
+  const purchaseId = id(body.purchaseId, 'request');
+  const note = oneLine(body.note, 140, { label: 'Note' });
+  await tx(async (c) => {
+    const r = await c.query(`select id, buyer_id from purchases where id = $1 and seller_id = $2 and kind = 'custom' for update`, [purchaseId, user.id]);
+    if (!r.rows.length) throw new HttpError(404, 'not_found', 'Request not found.');
+    if (!r.rows[0].buyer_id) throw bad('The person who asked for this has deleted their account.');
+    const d = await c.query('select 1 from deliveries where purchase_id = $1', [purchaseId]);
+    if (d.rows.length) throw new HttpError(409, 'already_delivered', 'You already delivered this request.');
+    const items = await claimItems(c, user.id, body.items, MAX_DELIVERY, false);
+    await c.query('insert into deliveries (purchase_id, seller_id, buyer_id, note) values ($1, $2, $3, $4)', [purchaseId, user.id, r.rows[0].buyer_id, note]);
+    let pos = 0;
+    for (const it of items) {
+      if (it.id) {
+        await c.query(
+          `update media set placement = 'delivery', delivery_id = $3, position = $4, tier = 'public' where id = $1 and owner_id = $2`,
+          [it.id, user.id, purchaseId, pos++]
+        );
+      } else {
+        await c.query(
+          `insert into media (id, owner_id, kind, seed, placement, delivery_id, position) values ($1, $2, 'art', $3, 'delivery', $4, $5)`,
+          [newId('m_'), user.id, it.art, purchaseId, pos++]
+        );
+      }
+    }
+  });
+  return withState(user);
+});
+
+// Safety -----------------------------------------------------------------------------------------------
+
+route('POST', 'reports', async (req, _p, body) => {
+  const { user } = await requireUser(req);
+  await rateLimit(`report:${user.id}`, 20, 86400, 'You’ve sent a lot of reports today. Thank you — we’ll review them.');
+  const target = id(body.uid, 'person');
+  if (target === user.id) throw bad('You can’t report yourself.');
+  const reason = oneOf(body.reason, REPORT_REASONS, 'Choose a reason.');
+  const details = text(body.details, 500, { label: 'Details' });
+  const r = await q('select 1 from users where id = $1', [target]);
+  if (!r.rows.length) throw new HttpError(404, 'not_found', 'That account no longer exists.');
+  await q('insert into reports (id, reporter_id, target_id, reason, details) values ($1, $2, $3, $4, $5)', [newId('r_'), user.id, target, reason, details]);
+  return json({ ok: true });
+});
+
+route('POST', 'blocks', async (req, _p, body) => {
+  const { user } = await requireUser(req);
+  const target = id(body.uid, 'person');
+  if (target === user.id) throw bad('You can’t block yourself.');
+  if (bool(body.on)) {
+    const r = await q('select 1 from users where id = $1', [target]);
+    if (!r.rows.length) throw new HttpError(404, 'not_found', 'That account no longer exists.');
+    await q('insert into blocks (blocker_id, blocked_id) values ($1, $2) on conflict do nothing', [user.id, target]);
+  } else {
+    await q('delete from blocks where blocker_id = $1 and blocked_id = $2', [user.id, target]);
+  }
+  return withState(user);
+});
+
+// Admin --------------------------------------------------------------------------------------------------
+
+async function requireAdmin(req) {
+  const s = await requireUser(req);
+  if (!isAdmin(s.user)) throw new HttpError(403, 'forbidden', 'Admins only.');
+  return s.user;
+}
+
+route('GET', 'admin/reports', async (req) => {
+  await requireAdmin(req);
+  const open = await q(
+    `select r.id, r.reason, r.details, r.created_at, r.target_id, r.reporter_id,
+            t.display_name as target_name, t.email as target_email, t.banned_at as target_banned,
+            p.name as profile_name, p.city as profile_city, p.hidden_at,
+            rep.display_name as reporter_name
+       from reports r
+       join users t on t.id = r.target_id
+       left join profiles p on p.user_id = r.target_id
+       left join users rep on rep.id = r.reporter_id
+      where r.status = 'open'
+      order by r.created_at desc limit 200`
+  );
+  const hidden = await q(
+    `select p.user_id, p.name, p.city, p.hidden_at, u.banned_at from profiles p join users u on u.id = p.user_id
+      where p.hidden_at is not null or u.banned_at is not null order by p.hidden_at desc nulls last limit 200`
+  );
+  const t = (d) => (d ? new Date(d).getTime() : 0);
+  return json({
+    ok: true,
+    reports: open.rows.map((r) => ({
+      id: r.id,
+      reason: r.reason,
+      details: r.details,
+      at: t(r.created_at),
+      target: r.target_id,
+      targetName: r.profile_name || r.target_name,
+      targetEmail: r.target_email,
+      targetCity: r.profile_city || '',
+      targetHidden: !!r.hidden_at,
+      targetBanned: !!r.target_banned,
+      reporter: r.reporter_id,
+      reporterName: r.reporter_name || 'Deleted account',
+    })),
+    hidden: hidden.rows.map((h) => ({ uid: h.user_id, name: h.name, city: h.city, hiddenAt: t(h.hidden_at), banned: !!h.banned_at })),
+  });
+});
+
+route('POST', 'admin/action', async (req, _p, body) => {
+  const admin = await requireAdmin(req);
+  const action = oneOf(body.action, ['dismiss', 'hide', 'unhide', 'ban', 'unban'], 'Invalid action.');
+  if (action === 'dismiss') {
+    const rid = id(body.reportId, 'report');
+    await q(`update reports set status = 'dismissed', resolved_at = now() where id = $1 and status = 'open'`, [rid]);
+    return json({ ok: true });
+  }
+  const target = id(body.uid, 'person');
+  if (target === admin.id && (action === 'ban' || action === 'hide')) throw bad('You can’t do that to your own account.');
+  await tx(async (c) => {
+    if (action === 'hide') await c.query('update profiles set hidden_at = now() where user_id = $1', [target]);
+    if (action === 'unhide') await c.query('update profiles set hidden_at = null where user_id = $1', [target]);
+    if (action === 'ban') {
+      await c.query('update users set banned_at = now() where id = $1', [target]);
+      await c.query('update profiles set hidden_at = coalesce(hidden_at, now()) where user_id = $1', [target]);
+      await c.query('delete from sessions where user_id = $1', [target]);
+    }
+    if (action === 'unban') {
+      await c.query('update users set banned_at = null where id = $1', [target]);
+      await c.query('update profiles set hidden_at = null where user_id = $1', [target]);
+    }
+    if (action === 'hide' || action === 'ban') {
+      await c.query(`update reports set status = 'actioned', resolved_at = now() where target_id = $1 and status = 'open'`, [target]);
+    }
+  });
+  return json({ ok: true });
+});
+
+// ---- dispatcher ----------------------------------------------------------------------------------------
+
+const PG_CODES = {
+  23505: [409, 'conflict', 'That already exists.'],
+  23503: [400, 'invalid_reference', 'Something you referenced no longer exists.'],
+  23514: [400, 'invalid', 'Some values aren’t allowed.'],
+  22001: [400, 'invalid', 'A value is too long.'],
+  '22P02': [400, 'invalid', 'A value isn’t valid.'],
+};
+
+function errorResponse(e) {
+  if (e instanceof HttpError) {
+    return json({ error: { code: e.code, message: e.message }, ...(e.extra || {}) }, e.status);
+  }
+  const mapped = e && e.code && PG_CODES[e.code];
+  if (mapped) {
+    console.warn('[api] db constraint', e.code, e.message);
+    return json({ error: { code: mapped[1], message: mapped[2] } }, mapped[0]);
+  }
+  console.error('[api] unexpected error', e);
+  return json({ error: { code: 'server_error', message: 'Something went wrong on our side. Try again.' } }, 500);
+}
+
+export async function dispatch(req, ctx) {
+  try {
+    const params = (ctx && ctx.params && (await ctx.params)) || {};
+    const parts = Array.isArray(params.path) ? params.path : [];
+    if (parts.some((p) => typeof p !== 'string' || p.length > 100)) throw new HttpError(404, 'not_found', 'Not found.');
+    const method = req.method === 'HEAD' ? 'GET' : req.method;
+    let match = routes[`${method} ${parts.join('/')}`];
+    let args = [];
+    if (!match && parts.length === 2) {
+      match = routes[`${method} ${parts[0]}`] && parts[0] === 'thread' ? routes[`${method} ${parts[0]}`] : null;
+      args = [parts[1]];
+    }
+    if (!match) throw new HttpError(404, 'not_found', 'Not found.');
+    let body = {};
+    if (method !== 'GET') {
+      checkOrigin(req);
+      body = await readJson(req);
+    }
+    if (!hasDatabase() && !(method === 'GET' && parts.join('/') === 'session')) {
+      throw new HttpError(503, 'setup_required', 'The database isn’t connected yet.');
+    }
+    if (hasDatabase()) await ensureSchema();
+    return await match.fn(req, args, body);
+  } catch (e) {
+    return errorResponse(e);
+  }
+}
+
+export { BLOB_ACCESS };

@@ -6,7 +6,7 @@ export const PRICE_MAX = 500_000; // ₿0.005 (premium unlock and message price)
 export const CUSTOM_MAX = 1_000_000; // ₿0.01 (custom request price)
 export const CUSTOM_DEFAULT = 25_000; // ₿0.00025
 export const TOPUPS = [10_000, 25_000, 50_000, 100_000]; // ₿0.0001, ₿0.00025, ₿0.0005, ₿0.001
-export const WALLET_CAP = 1_000_000; // ₿0.01 demo-wallet ceiling
+export const WALLET_CAP = 5_000_000; // ₿0.05 demo-wallet ceiling: room for the monthly premium account if BTC falls
 export const TOPUP_MIN = 1_000; // any whole-sat top-up from ₿0.00001 up to the wallet cap
 export const FEE = 0.2;
 

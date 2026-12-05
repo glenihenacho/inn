@@ -9,7 +9,7 @@ export function start(root) {
 
   const FEE = 0.2, MAXMEDIA = 12, MB = 1024 * 1024;
   // Amounts are whole satoshis (1 BTC = 100,000,000 sats). Limits mirror src/server/money.js.
-  const SATS = 1e8, PRICE_MIN = 1000, PRICE_MAX = 500000, CUSTOM_MAX = 1000000, WALLET_CAP = 1000000;
+  const SATS = 1e8, PRICE_MIN = 1000, PRICE_MAX = 500000, CUSTOM_MAX = 1000000, WALLET_CAP = 5000000;
   const PREM_DEF = 10000, MSG_DEF = 5000, CUS_DEF = 25000, TOPUPS = [10000, 25000, 50000, 100000];
   const ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,video/quicktime';
   const INTERESTS = ['Photography', 'Coffee', 'Live music', 'Food', 'Vinyl', 'Cycling', 'Dance', 'Swimming', 'Travel', 'Design', 'Jazz', 'Sketching', 'Books', 'Running', 'Markets', 'Art', 'Hiking', 'Film', 'Yoga', 'Karaoke'];

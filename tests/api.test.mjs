@@ -249,7 +249,7 @@ async function main() {
   check('cannot buy from self', r.status === 400, r);
   let capHit = null;
   for (let i = 0; i < 40; i++) {
-    const t = await B.post('wallet/topup', { amount: 100000 });
+    const t = await B.post('wallet/topup', { amount: 1000000 });
     if (t.status !== 200) {
       capHit = t;
       break;
@@ -257,7 +257,7 @@ async function main() {
   }
   check('wallet cap enforced', capHit && capHit.status === 400 && capHit.data.error.code === 'wallet_limit', capHit);
   r = await B.get('state');
-  check('wallet never above ₿0.01', r.data.wallet.balance <= 1000000 && r.data.wallet.balance > 900000, r.data.wallet.balance);
+  check('wallet never above ₿0.05', r.data.wallet.balance <= 5000000 && r.data.wallet.balance > 4000000, r.data.wallet.balance);
 
   // --- messaging rules
   r = await B.post('messages', { to: aId, text: 'Hi Ava!' });

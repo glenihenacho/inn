@@ -1,13 +1,12 @@
 import { q } from './db.js';
 import { isAdmin } from './auth.js';
 import { BLOB_ACCESS, mediaUrls, storageConfigured } from './storage.js';
-
-export const FEE = 0.2;
+import { FEE } from './money.js';
 const FEED_LIMIT = 200;
 const THREAD_KEEP = 200;
 
 const ms = (d) => (d ? new Date(d).getTime() : 0);
-const dollars = (cents) => Math.round(Number(cents) || 0) / 100;
+const sats = (v) => Math.round(Number(v) || 0); // bigint columns arrive as strings
 
 function mediaOut(row, urls) {
   const t = row.kind === 'art' ? 'art' : row.kind;
@@ -32,7 +31,7 @@ export async function buildState(sessionUser) {
   // The timestamp is taken before any reads, so a newer state always includes every earlier commit.
   const head = await q(
     `select (extract(epoch from clock_timestamp()) * 1000)::bigint as ts,
-            u.id, u.email, u.display_name, u.role, u.seen_alerts_at, u.balance_cents, u.created_at
+            u.id, u.email, u.display_name, u.role, u.seen_alerts_at, u.balance_sats, u.created_at
        from users u where u.id = $1`,
     [uid]
   );
@@ -46,15 +45,15 @@ export async function buildState(sessionUser) {
     q('select collector_id, created_at from collects where profile_id = $1', [uid]),
     q('select profile_id, created_at from likes where liker_id = $1', [uid]),
     q('select liker_id, created_at from likes where profile_id = $1', [uid]),
-    q('select id, seller_id, kind, amount_cents, note, media_type, created_at from purchases where buyer_id = $1 order by created_at', [uid]),
-    q('select id, buyer_id, kind, amount_cents, note, media_type, created_at from purchases where seller_id = $1 order by created_at', [uid]),
+    q('select id, seller_id, kind, amount_sats, note, media_type, created_at from purchases where buyer_id = $1 order by created_at', [uid]),
+    q('select id, buyer_id, kind, amount_sats, note, media_type, created_at from purchases where seller_id = $1 order by created_at', [uid]),
     q(
       `select id, sender_id, recipient_id, body, created_at from messages
         where sender_id = $1 or recipient_id = $1 order by id desc limit 4000`,
       [uid]
     ),
     q('select other_id, read_at from thread_reads where user_id = $1', [uid]),
-    q('select kind, amount_cents, created_at from wallet_tx where user_id = $1 order by created_at desc limit 400', [uid]),
+    q('select kind, amount_sats, created_at from wallet_tx where user_id = $1 order by created_at desc limit 400', [uid]),
     q('select purchase_id, seller_id, buyer_id, note, created_at from deliveries where buyer_id = $1 or seller_id = $1', [uid]),
   ]);
 
@@ -174,7 +173,7 @@ export async function buildState(sessionUser) {
     kind: b.kind,
     pid: b.seller_id || null,
     at: ms(b.created_at),
-    amount: dollars(b.amount_cents),
+    amount: sats(b.amount_sats),
     note: b.note || '',
     mt: b.media_type,
   }));
@@ -183,7 +182,7 @@ export async function buildState(sessionUser) {
     kind: s.kind,
     buyer: s.buyer_id || null,
     at: ms(s.created_at),
-    amount: dollars(s.amount_cents),
+    amount: sats(s.amount_sats),
     note: s.note || '',
     mt: s.media_type,
   }));
@@ -220,7 +219,7 @@ export async function buildState(sessionUser) {
   const topups = [];
   const payouts = [];
   for (const w of walletR.rows) {
-    const item = { at: ms(w.created_at), amount: dollars(w.amount_cents) };
+    const item = { at: ms(w.created_at), amount: sats(w.amount_sats) };
     if (w.kind === 'topup') topups.push(item);
     else payouts.push(item);
   }
@@ -235,7 +234,7 @@ export async function buildState(sessionUser) {
       createdAt: ms(user.created_at),
     },
     prefs: { role: user.role || null, seenAlertsAt: ms(user.seen_alerts_at), readAt },
-    wallet: { balance: dollars(user.balance_cents), topups: topups.reverse(), payouts: payouts.reverse() },
+    wallet: { balance: sats(user.balance_sats), topups: topups.reverse(), payouts: payouts.reverse() },
     profiles,
     myCollects: myColR.rows.filter((r) => visible(r.profile_id)).map((r) => [r.profile_id, ms(r.created_at)]),
     collectors,
@@ -248,6 +247,6 @@ export async function buildState(sessionUser) {
     threads,
     names,
     blocked: [...iBlocked],
-    config: { storage: storageConfigured(), blobAccess: BLOB_ACCESS, fee: FEE },
+    config: { storage: storageConfigured(), blobAccess: BLOB_ACCESS, fee: FEE, currency: 'BTC' },
   };
 }

@@ -94,7 +94,7 @@ export async function sessionUser(req) {
   if (!token || token.length > 200) return { user: null };
   const sid = sha256(token);
   const r = await q(
-    `select u.id, u.email, u.display_name, u.role, u.seen_alerts_at, u.balance_cents, u.banned_at, u.created_at,
+    `select u.id, u.email, u.display_name, u.role, u.seen_alerts_at, u.balance_sats, u.banned_at, u.created_at,
             s.expires_at
        from sessions s join users u on u.id = s.user_id
       where s.id = $1 and s.expires_at > now()`,

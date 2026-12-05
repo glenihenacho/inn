@@ -157,7 +157,7 @@ create table if not exists rate_limits (
 
 const DAY = 86400e3;
 
-// The six sample profiles from the prototype. Their pictures are drawn landscapes (seeded art).
+// The six sample profiles from the prototype. Prices here are in the V1 unit (dollars); V3 converts them to sats. Their pictures are drawn landscapes (seeded art).
 const SAMPLES = [
   { id: 'sample-maya', name: 'Maya', age: 27, city: 'Lisbon', bio: 'Film photographer chasing late light along the river. Usually out with a camera after six.', interests: ['Photography', 'Coffee', 'Live music'], premium: 8, msg: 0, customOn: true, custom: 25, available: true, pos: [0.22, 0.24], media: [[6, 'public'], [1, 'public'], [5, 'premium'], [12, 'premium']], updatedAgo: 0.1 },
   { id: 'sample-ines', name: 'Ines', age: 24, city: 'Barcelona', bio: 'Dancer. Rooftops, sea swims and very long dinners.', interests: ['Dance', 'Swimming', 'Travel'], premium: 10, msg: 0, customOn: true, custom: 30, available: true, pos: [0.68, 0.46], media: [[7, 'public'], [11, 'public'], [15, 'premium'], [25, 'premium']], updatedAgo: 0.2 },
@@ -210,9 +210,39 @@ create table if not exists login_codes (
 );
 `;
 
+// V3: the currency becomes bitcoin. Every amount is now whole satoshis (1 BTC = 100,000,000 sats).
+// Existing demo amounts are converted at a fixed $1 = 1,000 sats, so prices keep their proportions:
+// whole-dollar prices x1,000; cent amounts x10. Postgres names inline checks <table>_<column>_check.
+const V3 = `
+alter table users drop constraint if exists users_balance_cents_check;
+alter table users rename column balance_cents to balance_sats;
+update users set balance_sats = balance_sats * 10;
+alter table users add constraint users_balance_sats_check check (balance_sats >= 0);
+
+alter table profiles drop constraint if exists profiles_premium_price_check;
+alter table profiles drop constraint if exists profiles_msg_price_check;
+alter table profiles drop constraint if exists profiles_custom_price_check;
+update profiles set premium_price = premium_price * 1000, msg_price = msg_price * 1000, custom_price = custom_price * 1000;
+alter table profiles alter column custom_price set default 25000;
+alter table profiles add constraint profiles_premium_sats_check check (premium_price between 1000 and 500000);
+alter table profiles add constraint profiles_msg_sats_check check (msg_price = 0 or msg_price between 1000 and 500000);
+alter table profiles add constraint profiles_custom_sats_check check (custom_price between 1000 and 1000000);
+
+alter table purchases drop constraint if exists purchases_amount_cents_check;
+alter table purchases rename column amount_cents to amount_sats;
+update purchases set amount_sats = amount_sats * 10;
+alter table purchases add constraint purchases_amount_sats_check check (amount_sats > 0);
+
+alter table wallet_tx drop constraint if exists wallet_tx_amount_cents_check;
+alter table wallet_tx rename column amount_cents to amount_sats;
+update wallet_tx set amount_sats = amount_sats * 10;
+alter table wallet_tx add constraint wallet_tx_amount_sats_check check (amount_sats > 0);
+`;
+
 const MIGRATIONS = [
   { v: 1, sql: V1, seed: seedSamples },
   { v: 2, sql: V2 },
+  { v: 3, sql: V3 },
 ];
 const LATEST = MIGRATIONS[MIGRATIONS.length - 1].v;
 

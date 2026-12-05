@@ -127,6 +127,8 @@ async function main() {
   check('A has session cookie', !!A.cookie);
   check('A role collected', r.data.state.prefs.role === 'collected', r.data.state.prefs);
   check('samples visible', r.data.state.profiles.filter((p) => p.sample).length === 6, r.data.state.profiles.length);
+  const maya = r.data.state.profiles.find((p) => p.id === 'sample-maya');
+  check('sample prices are in sats', maya && maya.premiumPrice === 8000 && maya.msgPrice === 0 && maya.customPrice === 25000, maya);
   const aId = r.data.state.me.id;
   const A2 = new Client('A2');
   r = await signin(A2, aEmail, { name: 'Dup' });
@@ -175,7 +177,7 @@ async function main() {
   check('upload token requires auth', r.status === 401, r);
 
   // --- profile
-  const prof = { name: 'Ava', age: 25, city: 'Porto', bio: 'Hi there', interests: ['Art', 'Film'], premiumPrice: 9, msgPrice: 3, customOn: true, customPrice: 20 };
+  const prof = { name: 'Ava', age: 25, city: 'Porto', bio: 'Hi there', interests: ['Art', 'Film'], premiumPrice: 12345, msgPrice: 3000, customOn: true, customPrice: 20000 };
   r = await A.put('profile', { ...prof, media: [{ art: 5, tier: 'premium' }] });
   check('profile needs a public post', r.status === 400, r);
   r = await A.put('profile', { ...prof, age: 17, media: [{ id: m1, tier: 'public' }] });
@@ -185,11 +187,19 @@ async function main() {
   r = await A.put('profile', { ...prof, media: [{ id: 'm_doesnotexist000', tier: 'public' }] });
   check('profile rejects unknown media', r.status === 400, r);
   r = await A.put('profile', { ...prof, premiumPrice: 0, media: [{ id: m1, tier: 'public' }] });
-  check('profile rejects $0 premium', r.status === 400, r);
+  check('profile rejects 0-sat premium', r.status === 400, r);
+  r = await A.put('profile', { ...prof, premiumPrice: 999, media: [{ id: m1, tier: 'public' }] });
+  check('profile rejects premium below 1,000 sats', r.status === 400 && /₿0\.00001/.test(r.data.error.message), r.data);
+  r = await A.put('profile', { ...prof, premiumPrice: 500001, media: [{ id: m1, tier: 'public' }] });
+  check('profile rejects premium above ₿0.005', r.status === 400, r);
+  r = await A.put('profile', { ...prof, premiumPrice: 1234.5, media: [{ id: m1, tier: 'public' }] });
+  check('profile rejects fractional sats', r.status === 400, r);
+  r = await A.put('profile', { ...prof, customPrice: 1000001, media: [{ id: m1, tier: 'public' }] });
+  check('profile rejects custom above ₿0.01', r.status === 400, r);
   r = await A.put('profile', { ...prof, media: [{ id: m1, tier: 'public' }, { art: 5, tier: 'premium' }, { art: 9, tier: 'public' }] });
   check('A profile saved', r.status === 200, r);
   let aProf = r.data && r.data.state.profiles.find((p) => p.id === aId);
-  check('A profile in own state', aProf && aProf.media.length === 3 && aProf.premiumPrice === 9 && aProf.msgPrice === 3, aProf);
+  check('A profile in own state', aProf && aProf.media.length === 3 && aProf.premiumPrice === 12345 && aProf.msgPrice === 3000 && aProf.customPrice === 20000, aProf);
   check('own premium visible to self', aProf && aProf.media[1].locked !== true && aProf.media[1].t === 'art', aProf && aProf.media[1]);
 
   // --- collector B
@@ -213,25 +223,25 @@ async function main() {
   check('A sees like from B', r.data.likesOnMe.some(([l]) => l === bId), r.data.likesOnMe);
 
   // --- wallet & purchases
-  r = await B.post('purchases', { pid: aId, kind: 'premium', price: 9 });
+  r = await B.post('purchases', { pid: aId, kind: 'premium', price: 12345 });
   check('insufficient funds 402', r.status === 402, r);
-  r = await B.post('wallet/topup', { amount: 7 });
-  check('odd top-up rejected', r.status === 400, r);
   r = await B.post('wallet/topup', { amount: 25 });
-  check('top-up 25', r.status === 200 && r.data.state.wallet.balance === 25, r.data && r.data.state && r.data.state.wallet);
-  r = await B.post('purchases', { pid: aId, kind: 'premium', price: 5 });
-  check('stale price 409', r.status === 409 && r.data.error.code === 'price_changed' && r.data.state, r.status);
-  r = await B.post('purchases', { pid: aId, kind: 'premium', price: 9 });
-  check('buy premium', r.status === 200 && r.data.state.wallet.balance === 16 && r.data.purchaseId, r.data && r.data.state && r.data.state.wallet);
+  check('odd top-up rejected', r.status === 400, r);
+  r = await B.post('wallet/topup', { amount: 25000 });
+  check('top-up 25,000 sats', r.status === 200 && r.data.state.wallet.balance === 25000 && r.data.state.config.currency === 'BTC', r.data && r.data.state && r.data.state.wallet);
+  r = await B.post('purchases', { pid: aId, kind: 'premium', price: 5000 });
+  check('stale price 409', r.status === 409 && r.data.error.code === 'price_changed' && r.data.error.message.includes('₿0.00012345') && r.data.state, r.data);
+  r = await B.post('purchases', { pid: aId, kind: 'premium', price: 12345 });
+  check('buy premium', r.status === 200 && r.data.state.wallet.balance === 12655 && r.data.purchaseId, r.data && r.data.state && r.data.state.wallet);
   bView = r.data.state.profiles.find((p) => p.id === aId);
   check('premium unlocked for B', bView.media[1].locked !== true && bView.media[1].id, bView.media[1]);
-  r = await B.post('purchases', { pid: aId, kind: 'premium', price: 9 });
-  check('premium not charged twice', r.status === 200 && r.data.already === true && r.data.state.wallet.balance === 16, r.data && { a: r.data.already, w: r.data.state && r.data.state.wallet });
-  r = await B.post('purchases', { pid: bId, kind: 'premium', price: 9 });
+  r = await B.post('purchases', { pid: aId, kind: 'premium', price: 12345 });
+  check('premium not charged twice', r.status === 200 && r.data.already === true && r.data.state.wallet.balance === 12655, r.data && { a: r.data.already, w: r.data.state && r.data.state.wallet });
+  r = await B.post('purchases', { pid: bId, kind: 'premium', price: 12345 });
   check('cannot buy from self', r.status === 400, r);
   let capHit = null;
   for (let i = 0; i < 40; i++) {
-    const t = await B.post('wallet/topup', { amount: 100 });
+    const t = await B.post('wallet/topup', { amount: 100000 });
     if (t.status !== 200) {
       capHit = t;
       break;
@@ -239,7 +249,7 @@ async function main() {
   }
   check('wallet cap enforced', capHit && capHit.status === 400 && capHit.data.error.code === 'wallet_limit', capHit);
   r = await B.get('state');
-  check('wallet never above $1,000', r.data.wallet.balance <= 1000 && r.data.wallet.balance > 900, r.data.wallet.balance);
+  check('wallet never above ₿0.01', r.data.wallet.balance <= 1000000 && r.data.wallet.balance > 900000, r.data.wallet.balance);
 
   // --- messaging rules
   r = await B.post('messages', { to: aId, text: 'Hi Ava!' });
@@ -254,13 +264,13 @@ async function main() {
   check('long message rejected', r.status === 400, r);
   r = await B.get('thread/' + aId);
   check('thread endpoint', r.status === 200 && r.data.thread.length === 2, r);
-  r = await B.post('purchases', { pid: aId, kind: 'msg', price: 3 });
+  r = await B.post('purchases', { pid: aId, kind: 'msg', price: 3000 });
   check('buy messaging', r.status === 200 && r.data.state.buys.some((b) => b.kind === 'msg' && b.pid === aId), r.status);
 
   // --- custom request & delivery
-  r = await B.post('purchases', { pid: aId, kind: 'custom', price: 20, note: 'hey', mt: 'video' });
+  r = await B.post('purchases', { pid: aId, kind: 'custom', price: 20000, note: 'hey', mt: 'video' });
   check('custom needs a real note', r.status === 400, r);
-  r = await B.post('purchases', { pid: aId, kind: 'custom', price: 20, note: 'A sunset photo please', mt: 'photo' });
+  r = await B.post('purchases', { pid: aId, kind: 'custom', price: 20000, note: 'A sunset photo please', mt: 'photo' });
   check('custom request bought', r.status === 200 && r.data.purchaseId, r);
   const reqId = r.data.purchaseId;
   r = await B.post('deliveries', { purchaseId: reqId, items: [{ art: 3 }] });
@@ -282,9 +292,9 @@ async function main() {
   // --- earnings
   r = await A.get('state');
   const salesTotal = r.data.sales.reduce((s, x) => s + x.amount, 0);
-  check('A sales recorded', r.data.sales.length === 3 && salesTotal === 32, r.data.sales);
+  check('A sales recorded', r.data.sales.length === 3 && salesTotal === 35345, r.data.sales);
   r = await A.post('wallet/payout', {});
-  check('A payout', r.status === 200 && r.data.state.wallet.payouts.length === 1 && Math.abs(r.data.state.wallet.payouts[0].amount - 25.6) < 0.001, r.data && r.data.state && r.data.state.wallet);
+  check('A payout', r.status === 200 && r.data.state.wallet.payouts.length === 1 && r.data.state.wallet.payouts[0].amount === 9876 + 2400 + 16000, r.data && r.data.state && r.data.state.wallet);
   r = await A.post('wallet/payout', {});
   check('no double payout', r.status === 400, r);
 

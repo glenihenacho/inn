@@ -16,12 +16,11 @@ import { rateLimit } from './ratelimit.js';
 import { handleUploadRequest, uploadRule, inspectUpload, deleteBlobs, mediaUrls, storageConfigured, BLOB_ACCESS } from './storage.js';
 import { buildState } from './state.js';
 import { text, oneLine, int, bool, id, oneOf, normEmail } from './validate.js';
+import { PRICE_MIN, PRICE_MAX, CUSTOM_MAX, CUSTOM_DEFAULT, TOPUPS, WALLET_CAP, btc } from './money.js';
 
 const MAX_MEDIA = 12;
 const MAX_DELIVERY = 6;
 const AVAIL_MS = 4 * 3600e3;
-const WALLET_CAP_CENTS = 100000; // $1,000 demo-wallet ceiling
-const TOPUPS = [10, 25, 50, 100];
 const REPORT_REASONS = ['spam', 'fake', 'inappropriate', 'underage', 'harassment', 'other'];
 
 const withState = async (user, extra = {}, headers = {}) => json({ ok: true, ...extra, state: await buildState(user) }, 200, headers);
@@ -277,10 +276,12 @@ route('PUT', 'profile', async (req, _p, body) => {
   if (body.interests !== undefined && !Array.isArray(body.interests)) throw bad('Invalid interests.');
   const interests = [...new Set((body.interests || []).map((x) => oneLine(x, 24, { required: true, label: 'Interest' })))];
   if (interests.length > 5) throw bad('Pick up to five interests.');
-  const premium = int(body.premiumPrice, 1, 500, 'Set a premium price from $1 to $500.');
-  const msg = body.msgPrice === 0 || body.msgPrice === '0' ? 0 : int(body.msgPrice, 1, 500, 'Set a message price from $1 to $500.');
+  // Prices are whole satoshis.
+  const range = (max) => `from ${btc(PRICE_MIN)} to ${btc(max)}`;
+  const premium = int(body.premiumPrice, PRICE_MIN, PRICE_MAX, `Set a premium price ${range(PRICE_MAX)}.`);
+  const msg = body.msgPrice === 0 || body.msgPrice === '0' ? 0 : int(body.msgPrice, PRICE_MIN, PRICE_MAX, `Set a message price ${range(PRICE_MAX)}.`);
   const customOn = bool(body.customOn);
-  const custom = customOn ? int(body.customPrice, 1, 1000, 'Set a custom price from $1 to $1,000.') : null;
+  const custom = customOn ? int(body.customPrice, PRICE_MIN, CUSTOM_MAX, `Set a custom price ${range(CUSTOM_MAX)}.`) : null;
   if (!Array.isArray(body.media)) throw bad('Add at least one public photo, video or sample art.');
   const tiers = body.media.map((m) => (m && m.tier === 'premium' ? 'premium' : 'public'));
   if (!tiers.includes('public')) throw bad('Add at least one public photo, video or sample art.');
@@ -289,12 +290,12 @@ route('PUT', 'profile', async (req, _p, body) => {
     const items = await claimItems(c, user.id, body.media, MAX_MEDIA, true);
     await c.query(
       `insert into profiles (user_id, name, age, city, bio, interests, premium_price, msg_price, custom_on, custom_price, pos_x, pos_y)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, coalesce($10, 25), $11, $12)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, coalesce($10::int, $13::int), $11, $12)
        on conflict (user_id) do update set
          name = excluded.name, age = excluded.age, city = excluded.city, bio = excluded.bio, interests = excluded.interests,
          premium_price = excluded.premium_price, msg_price = excluded.msg_price, custom_on = excluded.custom_on,
-         custom_price = coalesce($10, profiles.custom_price), updated_at = now()`,
-      [user.id, name, age, city, bio, interests, premium, msg, customOn, custom, 0.12 + Math.random() * 0.76, 0.14 + Math.random() * 0.42]
+         custom_price = coalesce($10::int, profiles.custom_price), updated_at = now()`,
+      [user.id, name, age, city, bio, interests, premium, msg, customOn, custom, 0.12 + Math.random() * 0.76, 0.14 + Math.random() * 0.42, CUSTOM_DEFAULT]
     );
     const keep = [];
     for (let i = 0; i < items.length; i++) {
@@ -457,21 +458,20 @@ route('POST', 'like', async (req, _p, body) => {
   return withState(user);
 });
 
-// Money (demo) -----------------------------------------------------------------------------------
+// Money (demo, in satoshis) -------------------------------------------------------------------------------
 
 route('POST', 'wallet/topup', async (req, _p, body) => {
   const { user } = await requireUser(req);
   await rateLimit(`topup:${user.id}`, 40, 3600);
   const amount = Number(body.amount);
-  if (!TOPUPS.includes(amount)) throw bad('Choose $10, $25, $50 or $100.');
-  const cents = amount * 100;
+  if (!TOPUPS.includes(amount)) throw bad(`Choose ${TOPUPS.map(btc).join(', ')}.`);
   await tx(async (c) => {
     const r = await c.query(
-      `update users set balance_cents = balance_cents + $2 where id = $1 and balance_cents + $2 <= $3 returning balance_cents`,
-      [user.id, cents, WALLET_CAP_CENTS]
+      `update users set balance_sats = balance_sats + $2 where id = $1 and balance_sats + $2 <= $3 returning balance_sats`,
+      [user.id, amount, WALLET_CAP]
     );
-    if (!r.rows.length) throw bad('Demo wallets hold up to $1,000. Spend some before adding more.', 'wallet_limit');
-    await c.query(`insert into wallet_tx (id, user_id, kind, amount_cents) values ($1, $2, 'topup', $3)`, [newId('w_'), user.id, cents]);
+    if (!r.rows.length) throw bad(`Demo wallets hold up to ${btc(WALLET_CAP)}. Spend some before adding more.`, 'wallet_limit');
+    await c.query(`insert into wallet_tx (id, user_id, kind, amount_sats) values ($1, $2, 'topup', $3)`, [newId('w_'), user.id, amount]);
   });
   return withState(user);
 });
@@ -496,23 +496,22 @@ route('POST', 'purchases', async (req, _p, body) => {
     mt = body.mt === 'video' ? 'video' : 'photo';
   }
   if (Number(body.price) !== price) {
-    throw new HttpError(409, 'price_changed', `The price is now $${price}. Check it and try again.`, { state: await buildState(user) });
+    throw new HttpError(409, 'price_changed', `The price is now ${btc(price)}. Check it and try again.`, { state: await buildState(user) });
   }
-  const cents = price * 100;
   const result = await tx(async (c) => {
     const pid = newId('p_');
     const ins = await c.query(
-      `insert into purchases (id, buyer_id, seller_id, kind, amount_cents, note, media_type) values ($1, $2, $3, $4, $5, $6, $7)
+      `insert into purchases (id, buyer_id, seller_id, kind, amount_sats, note, media_type) values ($1, $2, $3, $4, $5, $6, $7)
        on conflict do nothing returning id`,
-      [pid, user.id, body.pid, kind, cents, note, mt]
+      [pid, user.id, body.pid, kind, price, note, mt]
     );
     if (!ins.rows.length) {
       const ex = await c.query('select id from purchases where buyer_id = $1 and seller_id = $2 and kind = $3', [user.id, body.pid, kind]);
       return { id: ex.rows[0] ? ex.rows[0].id : null, already: true };
     }
     const debit = await c.query(
-      'update users set balance_cents = balance_cents - $2 where id = $1 and balance_cents >= $2 returning balance_cents',
-      [user.id, cents]
+      'update users set balance_sats = balance_sats - $2 where id = $1 and balance_sats >= $2 returning balance_sats',
+      [user.id, price]
     );
     if (!debit.rows.length) throw new HttpError(402, 'insufficient_funds', 'Add funds to your wallet to continue.');
     return { id: pid, already: false };
@@ -527,13 +526,13 @@ route('POST', 'wallet/payout', async (req) => {
     await c.query('select id from users where id = $1 for update', [user.id]);
     const r = await c.query(
       `select
-         coalesce((select sum(floor(amount_cents * 80 / 100)) from purchases where seller_id = $1), 0)::bigint as earned,
-         coalesce((select sum(amount_cents) from wallet_tx where user_id = $1 and kind = 'payout'), 0)::bigint as paid`,
+         coalesce((select sum(floor(amount_sats * 80 / 100)) from purchases where seller_id = $1), 0)::bigint as earned,
+         coalesce((select sum(amount_sats) from wallet_tx where user_id = $1 and kind = 'payout'), 0)::bigint as paid`,
       [user.id]
     );
-    const avail = r.rows[0].earned - r.rows[0].paid;
+    const avail = Number(r.rows[0].earned) - Number(r.rows[0].paid);
     if (!(avail > 0)) throw bad('There’s nothing to withdraw yet.');
-    await c.query(`insert into wallet_tx (id, user_id, kind, amount_cents) values ($1, $2, 'payout', $3)`, [newId('w_'), user.id, avail]);
+    await c.query(`insert into wallet_tx (id, user_id, kind, amount_sats) values ($1, $2, 'payout', $3)`, [newId('w_'), user.id, avail]);
   });
   return withState(user);
 });

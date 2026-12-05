@@ -2,14 +2,16 @@
 
 Full-screen profiles, one person at a time. Collectors browse, collect (free), like, unlock premium posts, pay to message and request custom photos or videos. People who want to be collected post photos and videos, switch on Available, deliver requests and see earnings.
 
-**Payments are demo-only.** Wallet top-ups, unlocks, earnings and payouts are simulated; no real money moves.
+**Currency is bitcoin.** Every amount is stored as whole satoshis (1 BTC = 100,000,000 sats) and shown in BTC (e.g. ₿0.0001). Limits live in `src/server/money.js`.
+
+**Payments are demo-only.** Wallet top-ups, unlocks, earnings and payouts are simulated; no bitcoin moves.
 
 ## Stack
 
 - Next.js 16 (App Router) on Vercel, Node 22
 - Postgres (Neon via the Vercel Marketplace) with `pg`; the schema is created automatically on first request and six sample profiles are seeded
 - Vercel Blob (private store) for photos and videos: browsers upload directly with presigned URLs; media is served with short-lived signed URLs
-- Email + password accounts (scrypt hashes, HttpOnly session cookies), rate limits, report/block, moderator tools
+- Email one-time-code sign-in sent with Resend (`RESEND_API_KEY`, optional `EMAIL_FROM`), HttpOnly session cookies, rate limits, report/block, moderator tools
 
 ## Setup on Vercel
 

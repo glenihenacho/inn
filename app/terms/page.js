@@ -9,7 +9,7 @@ export default function Terms() {
           <a href="/privacy" style={{ fontSize: 15, fontWeight: 600 }}>Privacy</a>
         </div>
         <h1>Terms of Use</h1>
-        <p className="upd">Last updated December 4, 2026</p>
+        <p className="upd">Last updated December 5, 2026</p>
         <p>These terms cover your use of Collect. By creating an account you agree to them. If you don’t agree, please don’t use Collect.</p>
 
         <h2>Who can use Collect</h2>
@@ -35,7 +35,7 @@ export default function Terms() {
         <p>You keep ownership of what you post. You give Collect permission to store it and show it to the people you choose: public posts to signed-in members, premium posts to people who unlock them, and custom deliveries to the person who requested them. You can delete posts at any time, and deleting your account removes them.</p>
 
         <h2>Payments are demo-only</h2>
-        <p>Collect currently runs in demo mode. Wallet top-ups, unlocks, paid messages, custom requests, earnings and payouts are simulated. No card is charged, no real money moves, and wallet balances and earnings have no cash value.</p>
+        <p>Prices, balances and earnings on Collect are shown in bitcoin (BTC). Collect currently runs in demo mode: wallet top-ups, unlocks, paid messages, custom requests, earnings and payouts are simulated. No bitcoin is sent or received, no card is charged, and wallet balances and earnings have no cash value.</p>
 
         <h2>Meeting people</h2>
         <p>Collect doesn’t verify identities or run background checks. If you meet someone, meet in a public place, tell a friend where you’ll be, and leave if you feel unsafe. Map pins are illustrative and don’t show anyone’s real location.</p>

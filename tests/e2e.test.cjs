@@ -150,8 +150,14 @@ async function signup(page, role, name, email) {
       await A.locator('#tags [data-v="Art"]').click();
       await A.locator('#tags [data-v="Film"]').click();
       await A.locator('#msw').click();
-      await A.locator('#f-msg').fill('4');
-      await A.locator('#f-cus').fill('15');
+      if ((await A.locator('#f-prem').inputValue()) !== '0.0001') throw new Error('premium default should be 0.0001 BTC');
+      await A.locator('#f-msg').fill('0.00004');
+      await A.locator('[data-sats="f-msg"]', { hasText: '= 4,000 sats' }).waitFor();
+      await A.locator('#f-cus').fill('0.00016');
+      await A.locator('#f-prem').fill('0.0000001');
+      await A.locator('#ssave').click();
+      await A.locator('#serr', { hasText: 'Set a premium price from ₿0.00001 to ₿0.005.' }).waitFor();
+      await A.locator('#f-prem').fill('0.0001');
       await shot(A, '02-setup');
       await A.locator('#ssave').click();
       await toast(A, /You’re live/);
@@ -226,11 +232,11 @@ async function signup(page, role, name, email) {
       await B.locator('.pw [data-act="buy"][data-k="premium"]').click();
       await B.locator('.sheet h3', { hasText: 'Unlock premium' }).waitFor();
       await B.locator('.sheet [data-act="pay"][disabled]').waitFor();
-      await B.locator('.sheet [data-act="topup"][data-v="25"]').click();
-      await toast(B, /Added \$25/);
+      await B.locator('.sheet [data-act="topup"][data-v="25000"]').click();
+      await toast(B, /Added ₿0\.00025(?!\d)/);
       await B.locator('.sheet [data-act="pay"]:not([disabled])').click();
       await B.locator('.sheet h3', { hasText: 'Premium unlocked' }).waitFor();
-      await B.locator('.sheet .rcpt', { hasText: '$8.00' }).waitFor();
+      await B.locator('.sheet .rcpt', { hasText: /₿0\.0001(?!\d)/ }).waitFor();
       await shot(B, '06-unlocked');
       await B.locator('.sheet [data-act="profile"][data-tab="Premium"]').click();
       await B.locator('.g3 .tile[data-sc="premium"]').first().waitFor();
@@ -263,8 +269,8 @@ async function signup(page, role, name, email) {
       await B.locator('[data-act="custom"]').click();
       await B.locator('#cnote').fill('A painting of the river at dusk, please');
       await B.locator('.sheet [data-act="creq"][disabled]').waitFor();
-      await B.locator('.sheet [data-act="topup"][data-v="10"]').click();
-      await toast(B, /Added \$10/);
+      await B.locator('.sheet [data-act="topup"][data-v="10000"]').click();
+      await toast(B, /Added ₿0\.0001(?!\d)/);
       if ((await B.locator('#cnote').inputValue()) !== 'A painting of the river at dusk, please') throw new Error('note lost on redraw');
       await B.locator('.sheet [data-act="creq"]:not([disabled])').click();
       await B.locator('.sheet h3', { hasText: 'Request sent' }).waitFor();
@@ -310,11 +316,11 @@ async function signup(page, role, name, email) {
     await step('creator sees earnings and withdraws (demo)', async () => {
       await A.locator('[data-act="back"]').first().click();
       await A.locator('[data-act="go"][data-v="earnings"]').first().click();
-      await A.locator('.card .big', { hasText: '$21.60' }).waitFor();
+      await A.locator('.card .big', { hasText: /₿0\.00024(?!\d)/ }).waitFor();
       await A.locator('[data-act="withdraw"]').click();
       await A.locator('[data-act="withdraw"]', { hasText: 'Tap again' }).click();
-      await toast(A, /\$21\.60 withdrawn/);
-      await A.locator('.card .big', { hasText: '$0.00' }).waitFor();
+      await toast(A, /₿0\.00024 withdrawn/);
+      await A.locator('.card .big', { hasText: /^₿0$/ }).waitFor();
       await shot(A, '09-earnings');
     });
 
@@ -329,9 +335,9 @@ async function signup(page, role, name, email) {
 
     await step('collector history and wallet are right', async () => {
       await tab(B, 'me');
-      await B.locator('.rowb', { hasText: '$8.00' }).waitFor();
+      await B.locator('.rowb', { hasText: /₿0\.00005(?!\d)/ }).waitFor();
       await B.locator('.li', { hasText: `Custom photo from ${aName}` }).waitFor();
-      await B.locator('.card .big', { hasText: '$27.00' }).waitFor();
+      await B.locator('.card .big', { hasText: /₿0\.0003(?!\d)/ }).waitFor();
       await shot(B, '10-collector-me');
     });
 
@@ -433,7 +439,7 @@ async function signup(page, role, name, email) {
       await B.locator('#a-code').fill(await lastCode(`ben${run}@example.test`));
       await B.locator('.feed .slide').first().waitFor();
       await tab(B, 'me');
-      await B.locator('.rowb', { hasText: '$8.00' }).waitFor();
+      await B.locator('.rowb', { hasText: /₿0\.00005(?!\d)/ }).waitFor();
     });
 
     await step('session survives a reload', async () => {

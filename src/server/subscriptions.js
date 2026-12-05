@@ -1,12 +1,13 @@
 import { q, tx } from './db.js';
 import { HttpError, bad, background } from './http.js';
 import { newId } from './auth.js';
-import { PLANS, PREMIUM_INTERVAL, QUOTE_TOLERANCE, usdToSats, btc } from './money.js';
+import { PLANS, PREMIUM_INTERVAL, usdToSats, quoteOk, btc, usd } from './money.js';
 import { btcUsd } from './btcprice.js';
 
-// Two kinds of subscription, both paid from the demo wallet in sats and renewed automatically:
-//  - 'plan':    a person's premium account (weekly or monthly, priced in USD, charged at the live BTC rate).
-//               It unlocks the Available toggle. The platform keeps the payment.
+// Two kinds of subscription, both priced in USD, paid from the demo wallet in sats at the live BTC rate
+// of the day each period is charged, and renewed automatically:
+//  - 'plan':    a person's premium account (weekly or monthly). It unlocks the Available toggle.
+//               The platform keeps the payment.
 //  - 'premium': a collector's monthly subscription to one creator's premium posts, at the creator's price.
 //               Each charge is a purchase, so the creator earns it like any other sale.
 // A subscription gives access while current_period_end is in the future. When a period ends with
@@ -14,8 +15,22 @@ import { btcUsd } from './btcprice.js';
 
 const INTERVAL = { week: PLANS.week.interval, month: PLANS.month.interval };
 
-const priceUnavailable = () =>
+export const priceUnavailable = () =>
   new HttpError(503, 'price_unavailable', 'We can’t get the bitcoin price right now. Try again in a minute.');
+
+/**
+ * The sats to charge for a USD price: the amount the app showed (`quoted`), if it is within the tolerance
+ * of the price at `rate`. Throws 503 without a rate and 409 when the quote is out of date.
+ */
+export function chargeFor(usdCents, quoted, rate) {
+  if (!rate) throw priceUnavailable();
+  const exact = usdToSats(usdCents, rate.usd);
+  const q = Number(quoted);
+  if (!quoteOk(q, exact)) {
+    throw new HttpError(409, 'price_changed', `The bitcoin price moved: ${usd(usdCents)} is now ${btc(exact)}. Check it and try again.`);
+  }
+  return q;
+}
 
 /** Live sats prices for both plan periods. */
 export async function planQuote() {
@@ -84,12 +99,7 @@ export async function subscribePlan(user, period, quotedSats) {
       );
       return { charged: false };
     }
-    if (!rate) throw priceUnavailable();
-    const price = usdToSats(plan.usdCents, rate.usd);
-    const quoted = Number(quotedSats);
-    if (!Number.isInteger(quoted) || Math.abs(quoted - price) > price * QUOTE_TOLERANCE) {
-      throw new HttpError(409, 'price_changed', `The bitcoin price moved. It’s now ${btc(price)}. Check it and try again.`);
-    }
+    const quoted = chargeFor(plan.usdCents, quotedSats, rate);
     if (!(await debit(c, user.id, quoted))) throw new HttpError(402, 'insufficient_funds', 'Add funds to your wallet to continue.');
     await c.query(
       `insert into wallet_tx (id, user_id, kind, amount_sats, note, usd_cents) values ($1, $2, 'plan', $3, $4, $5)`,
@@ -101,10 +111,11 @@ export async function subscribePlan(user, period, quotedSats) {
 }
 
 /**
- * Subscribes the buyer to a creator's premium posts for a month at `price` sats (the creator's current price).
- * Runs inside the caller's transaction. Returns the purchase id, or `already` when a subscription is active.
+ * Subscribes the buyer to a creator's premium posts for a month at `priceCents` (the creator's current
+ * price), charging the quoted sats (see chargeFor). Runs inside the caller's transaction.
+ * Returns the purchase id, or `already` when a subscription is active (nothing is charged then).
  */
-export async function subscribePremium(c, buyerId, creatorId, price) {
+export async function subscribePremium(c, buyerId, creatorId, priceCents, quoted, rate) {
   await lockUser(c, buyerId);
   const sub = await findSub(c, buyerId, 'premium', creatorId);
   if (sub && sub.active) {
@@ -117,13 +128,14 @@ export async function subscribePremium(c, buyerId, creatorId, price) {
     );
     return { id: last.rows[0] ? last.rows[0].id : null, already: true };
   }
-  if (!(await debit(c, buyerId, price))) throw new HttpError(402, 'insufficient_funds', 'Add funds to your wallet to continue.');
+  const sats = chargeFor(priceCents, quoted, rate);
+  if (!(await debit(c, buyerId, sats))) throw new HttpError(402, 'insufficient_funds', 'Add funds to your wallet to continue.');
   const pid = newId('p_');
   await c.query(
-    `insert into purchases (id, buyer_id, seller_id, kind, amount_sats, renewal) values ($1, $2, $3, 'premium', $4, false)`,
-    [pid, buyerId, creatorId, price]
+    `insert into purchases (id, buyer_id, seller_id, kind, amount_sats, usd_cents, renewal) values ($1, $2, $3, 'premium', $4, $5, false)`,
+    [pid, buyerId, creatorId, sats, priceCents]
   );
-  await startOrExtend(c, sub, { uid: buyerId, kind: 'premium', creatorId, period: 'month', priceSats: price, usdCents: null, interval: PREMIUM_INTERVAL });
+  await startOrExtend(c, sub, { uid: buyerId, kind: 'premium', creatorId, period: 'month', priceSats: sats, usdCents: priceCents, interval: PREMIUM_INTERVAL });
   return { id: pid, already: false };
 }
 
@@ -160,11 +172,8 @@ async function renewOne(row, rate) {
       if (s.kind === 'plan') await c.query(`update profiles set available_until = null where user_id = $1`, [s.user_id]);
       return true;
     };
-    let price;
-    if (s.kind === 'plan') {
-      if (!rate) return false; // no price yet: leave it due and try again on a later sweep
-      price = usdToSats(s.usd_cents, rate.usd);
-    } else {
+    let cents = Number(s.usd_cents);
+    if (s.kind === 'premium') {
       const p = await c.query(
         `select p.premium_price from profiles p join users u on u.id = p.user_id
           where p.user_id = $1 and p.hidden_at is null and u.banned_at is null
@@ -172,27 +181,29 @@ async function renewOne(row, rate) {
         [s.creator_id, s.user_id]
       );
       if (!p.rows.length) return end('unavailable');
-      price = p.rows[0].premium_price;
-      // A price rise is never charged automatically: the subscriber has to agree to the new price.
-      if (price > Number(s.price_sats)) return end('price_up');
+      // A dollar price rise is never charged automatically: the subscriber has to agree to the new price.
+      if (p.rows[0].premium_price > cents) return end('price_up');
+      cents = p.rows[0].premium_price;
     }
+    if (!rate) return false; // no bitcoin price yet: leave it due and try again on a later sweep
+    const price = usdToSats(cents, rate.usd);
     if (!(await debit(c, s.user_id, price))) return end('insufficient_funds');
     if (s.kind === 'plan') {
       await c.query(
         `insert into wallet_tx (id, user_id, kind, amount_sats, note, usd_cents) values ($1, $2, 'plan', $3, $4, $5)`,
-        [newId('w_'), s.user_id, price, s.period, s.usd_cents]
+        [newId('w_'), s.user_id, price, s.period, cents]
       );
     } else {
       await c.query(
-        `insert into purchases (id, buyer_id, seller_id, kind, amount_sats, renewal) values ($1, $2, $3, 'premium', $4, true)`,
-        [newId('p_'), s.user_id, s.creator_id, price]
+        `insert into purchases (id, buyer_id, seller_id, kind, amount_sats, usd_cents, renewal) values ($1, $2, $3, 'premium', $4, $5, true)`,
+        [newId('p_'), s.user_id, s.creator_id, price, cents]
       );
     }
     // A late renewal starts its new period now rather than charging for time that already passed.
     await c.query(
-      `update subscriptions set price_sats = $2, current_period_end = greatest(current_period_end, now()) + $3::interval,
+      `update subscriptions set price_sats = $2, usd_cents = $4, current_period_end = greatest(current_period_end, now()) + $3::interval,
               ended_reason = null, updated_at = now() where id = $1`,
-      [s.id, price, INTERVAL[s.period]]
+      [s.id, price, INTERVAL[s.period], cents]
     );
     return true;
   });
@@ -207,7 +218,8 @@ export async function renewDue({ userId = null, limit = 25 } = {}) {
     userId ? [limit, userId] : [limit]
   );
   if (!due.rows.length) return 0;
-  const rate = due.rows.some((r) => r.kind === 'plan') ? await btcUsd({ maxStaleMs: 6 * 3600e3 }) : null;
+  // Renewals may use a rate up to 6 hours old if every price source is down, and don't wait long for a refresh.
+  const rate = await btcUsd({ maxStaleMs: 6 * 3600e3, waitMs: 1500 });
   let n = 0;
   for (const row of due.rows) {
     try {

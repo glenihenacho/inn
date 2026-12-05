@@ -157,7 +157,7 @@ create table if not exists rate_limits (
 
 const DAY = 86400e3;
 
-// The six sample profiles from the prototype. Prices here are in the V1 unit (dollars); V3 converts them to sats. Their pictures are drawn landscapes (seeded art).
+// The six sample profiles from the prototype. Prices here are in the V1 unit (whole dollars); V3 and V5 convert them to cents. Their pictures are drawn landscapes (seeded art).
 const SAMPLES = [
   { id: 'sample-maya', name: 'Maya', age: 27, city: 'Lisbon', bio: 'Film photographer chasing late light along the river. Usually out with a camera after six.', interests: ['Photography', 'Coffee', 'Live music'], premium: 8, msg: 0, customOn: true, custom: 25, available: true, pos: [0.22, 0.24], media: [[6, 'public'], [1, 'public'], [5, 'premium'], [12, 'premium']], updatedAgo: 0.1 },
   { id: 'sample-ines', name: 'Ines', age: 24, city: 'Barcelona', bio: 'Dancer. Rooftops, sea swims and very long dinners.', interests: ['Dance', 'Swimming', 'Travel'], premium: 10, msg: 0, customOn: true, custom: 30, available: true, pos: [0.68, 0.46], media: [[7, 'public'], [11, 'public'], [15, 'premium'], [25, 'premium']], updatedAgo: 0.2 },
@@ -279,11 +279,46 @@ select 'sub_' || md5(buyer_id || ':' || seller_id), buyer_id, 'premium', seller_
 on conflict do nothing;
 `;
 
+// V5: prices are set in US dollars again (whole cents) and paid in bitcoin at the live rate. Prices go back
+// through V3's fixed $1 = 1,000 sats, so the original dollar prices return (sats / 10 = cents), kept in range.
+// Purchases and premium subscriptions record the dollar price they were made at; a premium renewal compares
+// the creator's current dollar price with it. Wallet entries made before V5 have no dollar value.
+// It also adds named extra locations, where a person shows on the map (with their city) while Available.
+const V5 = `
+alter table profiles drop constraint if exists profiles_premium_sats_check;
+alter table profiles drop constraint if exists profiles_msg_sats_check;
+alter table profiles drop constraint if exists profiles_custom_sats_check;
+update profiles set
+  premium_price = least(50000, greatest(100, round(premium_price / 10.0)))::int,
+  msg_price = case when msg_price = 0 then 0 else least(50000, greatest(100, round(msg_price / 10.0)))::int end,
+  custom_price = least(100000, greatest(100, round(custom_price / 10.0)))::int;
+alter table profiles alter column custom_price set default 2500;
+alter table profiles add constraint profiles_premium_usd_check check (premium_price between 100 and 50000);
+alter table profiles add constraint profiles_msg_usd_check check (msg_price = 0 or msg_price between 100 and 50000);
+alter table profiles add constraint profiles_custom_usd_check check (custom_price between 100 and 100000);
+
+alter table purchases add column if not exists usd_cents int;
+update purchases set usd_cents = greatest(1, round(amount_sats / 10.0))::int where usd_cents is null;
+update subscriptions set usd_cents = greatest(1, round(price_sats / 10.0))::int where kind = 'premium' and usd_cents is null;
+
+create table if not exists profile_locations (
+  id text primary key,
+  user_id text not null references users(id) on delete cascade,
+  name text not null,
+  pos_x real not null,
+  pos_y real not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists profile_locations_user_idx on profile_locations (user_id, created_at);
+create unique index if not exists profile_locations_name_idx on profile_locations (user_id, lower(name));
+`;
+
 const MIGRATIONS = [
   { v: 1, sql: V1, seed: seedSamples },
   { v: 2, sql: V2 },
   { v: 3, sql: V3 },
   { v: 4, sql: V4 },
+  { v: 5, sql: V5 },
 ];
 const LATEST = MIGRATIONS[MIGRATIONS.length - 1].v;
 

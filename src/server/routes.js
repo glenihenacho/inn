@@ -16,12 +16,14 @@ import { rateLimit } from './ratelimit.js';
 import { handleUploadRequest, uploadRule, inspectUpload, deleteBlobs, mediaUrls, storageConfigured, BLOB_ACCESS } from './storage.js';
 import { buildState } from './state.js';
 import { text, oneLine, int, bool, id, oneOf, normEmail } from './validate.js';
-import { PRICE_MIN, PRICE_MAX, CUSTOM_MAX, CUSTOM_DEFAULT, TOPUP_MIN, WALLET_CAP, btc } from './money.js';
-import { planQuote, subscribePlan, subscribePremium, setAutoRenew, hasActivePlan, sweepRenewals } from './subscriptions.js';
+import { PRICE_MIN, PRICE_MAX, CUSTOM_MAX, CUSTOM_DEFAULT, TOPUP_MIN, WALLET_CAP, btc, usd, usdToSats, satsToUsdCents } from './money.js';
+import { planQuote, subscribePlan, subscribePremium, setAutoRenew, hasActivePlan, sweepRenewals, chargeFor, priceUnavailable } from './subscriptions.js';
+import { btcUsd } from './btcprice.js';
 
 const MAX_MEDIA = 12;
 const MAX_DELIVERY = 6;
 const AVAIL_MS = 4 * 3600e3;
+const MAX_PLACES = 4; // named places besides the profile's city
 const REPORT_REASONS = ['spam', 'fake', 'inappropriate', 'underage', 'harassment', 'other'];
 
 const withState = async (user, extra = {}, headers = {}) => json({ ok: true, ...extra, state: await buildState(user) }, 200, headers);
@@ -277,9 +279,9 @@ route('PUT', 'profile', async (req, _p, body) => {
   if (body.interests !== undefined && !Array.isArray(body.interests)) throw bad('Invalid interests.');
   const interests = [...new Set((body.interests || []).map((x) => oneLine(x, 24, { required: true, label: 'Interest' })))];
   if (interests.length > 5) throw bad('Pick up to five interests.');
-  // Prices are whole satoshis.
-  const range = (max) => `from ${btc(PRICE_MIN)} to ${btc(max)}`;
-  const premium = int(body.premiumPrice, PRICE_MIN, PRICE_MAX, `Set a premium price ${range(PRICE_MAX)}.`);
+  // Prices are US dollars in whole cents; buyers pay them in bitcoin at the live rate.
+  const range = (max) => `from ${usd(PRICE_MIN)} to ${usd(max)}`;
+  const premium = int(body.premiumPrice, PRICE_MIN, PRICE_MAX, `Set a premium subscription price ${range(PRICE_MAX)} a month.`);
   const msg = body.msgPrice === 0 || body.msgPrice === '0' ? 0 : int(body.msgPrice, PRICE_MIN, PRICE_MAX, `Set a message price ${range(PRICE_MAX)}.`);
   const customOn = bool(body.customOn);
   const custom = customOn ? int(body.customPrice, PRICE_MIN, CUSTOM_MAX, `Set a custom price ${range(CUSTOM_MAX)}.`) : null;
@@ -390,6 +392,45 @@ route('POST', 'availability', async (req, _p, body) => {
   return withState(user);
 });
 
+// Named places where a person shows on the map while Available, besides their city. The map is illustrative:
+// a place's name picks its spot, so people at the same place appear near each other, each slightly apart.
+function placePos(uid, name) {
+  const h = (v) => crypto.createHash('sha256').update(v).digest();
+  const a = h(name.toLowerCase());
+  const b = h(`${uid}:${name.toLowerCase()}`);
+  const f = (buf, i) => buf.readUInt16BE(i) / 65535;
+  const x = 0.12 + f(a, 0) * 0.76 + (f(b, 0) - 0.5) * 0.06;
+  const y = 0.14 + f(a, 2) * 0.42 + (f(b, 2) - 0.5) * 0.04;
+  return [Math.min(0.9, Math.max(0.1, x)), Math.min(0.56, Math.max(0.12, y))];
+}
+
+route('POST', 'locations', async (req, _p, body) => {
+  const { user } = await requireUser(req);
+  await rateLimit(`places:${user.id}`, 60, 3600);
+  const name = oneLine(body.name, 40, { required: true, label: 'Place' });
+  if (name.length < 2) throw bad('Enter the name of a place.');
+  const [x, y] = placePos(user.id, name);
+  await tx(async (c) => {
+    const p = await c.query('select city from profiles where user_id = $1 for update', [user.id]);
+    if (!p.rows.length) throw bad('Set up your profile first.', 'no_profile');
+    if (p.rows[0].city.toLowerCase() === name.toLowerCase()) throw bad('That’s already your city.', 'duplicate');
+    const r = await c.query('select lower(name) as n from profile_locations where user_id = $1', [user.id]);
+    if (r.rows.some((row) => row.n === name.toLowerCase())) throw bad('That place is already on your list.', 'duplicate');
+    if (r.rows.length >= MAX_PLACES) throw bad(`You can add up to ${MAX_PLACES} places besides your city.`, 'too_many');
+    await c.query(`insert into profile_locations (id, user_id, name, pos_x, pos_y) values ($1, $2, $3, $4, $5)`, [newId('loc_'), user.id, name, x, y]);
+  });
+  return withState(user);
+});
+
+route('POST', 'locations/delete', async (req, _p, body) => {
+  const { user } = await requireUser(req);
+  await rateLimit(`places:${user.id}`, 60, 3600);
+  const lid = id(body.id, 'place');
+  const r = await q('delete from profile_locations where id = $1 and user_id = $2 returning id', [lid, user.id]);
+  if (!r.rows.length) throw new HttpError(404, 'not_found', 'That place is already gone.');
+  return withState(user);
+});
+
 // Uploads ----------------------------------------------------------------------------------------
 
 route('POST', 'upload', async (req, _p, body) => {
@@ -462,22 +503,40 @@ route('POST', 'like', async (req, _p, body) => {
   return withState(user);
 });
 
-// Money (demo, in satoshis) -------------------------------------------------------------------------------
+// Money (demo): prices in USD cents, payments and balances in satoshis --------------------------------------
 
+// Adds bitcoin to the demo wallet: `usd` (whole cents, bought at the live rate) or an exact `amount` in sats.
 route('POST', 'wallet/topup', async (req, _p, body) => {
   const { user } = await requireUser(req);
   await rateLimit(`topup:${user.id}`, 40, 3600);
-  const amount = Number(body.amount);
+  let amount;
+  let cents = null;
+  let rate;
+  if (body.usd !== undefined) {
+    cents = int(body.usd, 100, 100_000, `Add from ${usd(100)} to ${usd(100_000)}.`);
+    rate = await btcUsd();
+    if (!rate) throw priceUnavailable();
+    amount = usdToSats(cents, rate.usd);
+  } else {
+    amount = Number(body.amount);
+    rate = await btcUsd({ waitMs: 300 }); // only to record what the top-up was worth in dollars
+  }
   if (!Number.isInteger(amount) || amount < TOPUP_MIN || amount > WALLET_CAP) throw bad(`Add from ${btc(TOPUP_MIN)} to ${btc(WALLET_CAP)}.`);
+  if (cents === null && rate) cents = satsToUsdCents(amount, rate.usd);
   await tx(async (c) => {
     const r = await c.query(
       `update users set balance_sats = balance_sats + $2 where id = $1 and balance_sats + $2 <= $3 returning balance_sats`,
       [user.id, amount, WALLET_CAP]
     );
     if (!r.rows.length) throw bad(`Demo wallets hold up to ${btc(WALLET_CAP)}. Spend some before adding more.`, 'wallet_limit');
-    await c.query(`insert into wallet_tx (id, user_id, kind, amount_sats) values ($1, $2, 'topup', $3)`, [newId('w_'), user.id, amount]);
+    await c.query(`insert into wallet_tx (id, user_id, kind, amount_sats, usd_cents) values ($1, $2, 'topup', $3, $4)`, [
+      newId('w_'),
+      user.id,
+      amount,
+      cents,
+    ]);
   });
-  return withState(user);
+  return withState(user, { added: amount, usd: cents === null ? null : cents / 100 });
 });
 
 route('POST', 'purchases', async (req, _p, body) => {
@@ -499,34 +558,49 @@ route('POST', 'purchases', async (req, _p, body) => {
     if (note.length < 5) throw bad('Describe what you’d like in a sentence or two.');
     mt = body.mt === 'video' ? 'video' : 'photo';
   }
+  // `price` is the dollar price the buyer saw and `sats` the bitcoin amount the app showed for it.
   if (Number(body.price) !== price) {
-    throw new HttpError(409, 'price_changed', `The price is now ${btc(price)}. Check it and try again.`, { state: await buildState(user) });
+    throw new HttpError(409, 'price_changed', `The price is now ${usd(price)}. Check it and try again.`, { state: await buildState(user) });
   }
-  const result = await tx(async (c) => {
-    if (kind === 'premium') return subscribePremium(c, user.id, body.pid, price);
-    const pid = newId('p_');
-    const ins = await c.query(
-      `insert into purchases (id, buyer_id, seller_id, kind, amount_sats, note, media_type) values ($1, $2, $3, $4, $5, $6, $7)
-       on conflict do nothing returning id`,
-      [pid, user.id, body.pid, kind, price, note, mt]
-    );
-    if (!ins.rows.length) {
-      const ex = await c.query('select id from purchases where buyer_id = $1 and seller_id = $2 and kind = $3', [user.id, body.pid, kind]);
-      return { id: ex.rows[0] ? ex.rows[0].id : null, already: true };
-    }
-    const debit = await c.query(
-      'update users set balance_sats = balance_sats - $2 where id = $1 and balance_sats >= $2 returning balance_sats',
-      [user.id, price]
-    );
-    if (!debit.rows.length) throw new HttpError(402, 'insufficient_funds', 'Add funds to your wallet to continue.');
-    return { id: pid, already: false };
-  });
+  const rate = await btcUsd(); // read before the transaction, so no network call happens while rows are locked
+  let result;
+  try {
+    result = await tx(async (c) => {
+      if (kind === 'premium') return subscribePremium(c, user.id, body.pid, price, body.sats, rate);
+      if (kind === 'msg') {
+        const ex = await c.query(`select id from purchases where buyer_id = $1 and seller_id = $2 and kind = 'msg'`, [user.id, body.pid]);
+        if (ex.rows.length) return { id: ex.rows[0].id, already: true };
+      }
+      const sats = chargeFor(price, body.sats, rate);
+      const pid = newId('p_');
+      const ins = await c.query(
+        `insert into purchases (id, buyer_id, seller_id, kind, amount_sats, usd_cents, note, media_type) values ($1, $2, $3, $4, $5, $6, $7, $8)
+         on conflict do nothing returning id`,
+        [pid, user.id, body.pid, kind, sats, price, note, mt]
+      );
+      if (!ins.rows.length) {
+        const ex = await c.query('select id from purchases where buyer_id = $1 and seller_id = $2 and kind = $3', [user.id, body.pid, kind]);
+        return { id: ex.rows[0] ? ex.rows[0].id : null, already: true };
+      }
+      const debit = await c.query(
+        'update users set balance_sats = balance_sats - $2 where id = $1 and balance_sats >= $2 returning balance_sats',
+        [user.id, sats]
+      );
+      if (!debit.rows.length) throw new HttpError(402, 'insufficient_funds', 'Add funds to your wallet to continue.');
+      return { id: pid, already: false };
+    });
+  } catch (e) {
+    // A moved bitcoin price comes back with the new state, so the app can show the new amount at once.
+    if (e instanceof HttpError && e.code === 'price_changed') e.extra = { state: await buildState(user) };
+    throw e;
+  }
   return withState(user, { purchaseId: result.id, already: result.already });
 });
 
 route('POST', 'wallet/payout', async (req) => {
   const { user } = await requireUser(req);
   await rateLimit(`payout:${user.id}`, 20, 3600);
+  const rate = await btcUsd({ waitMs: 300 }); // only to record what the payout was worth in dollars
   await tx(async (c) => {
     await c.query('select id from users where id = $1 for update', [user.id]);
     const r = await c.query(
@@ -537,7 +611,12 @@ route('POST', 'wallet/payout', async (req) => {
     );
     const avail = Number(r.rows[0].earned) - Number(r.rows[0].paid);
     if (!(avail > 0)) throw bad('There’s nothing to withdraw yet.');
-    await c.query(`insert into wallet_tx (id, user_id, kind, amount_sats) values ($1, $2, 'payout', $3)`, [newId('w_'), user.id, avail]);
+    await c.query(`insert into wallet_tx (id, user_id, kind, amount_sats, usd_cents) values ($1, $2, 'payout', $3, $4)`, [
+      newId('w_'),
+      user.id,
+      avail,
+      rate ? satsToUsdCents(avail, rate.usd) : null,
+    ]);
   });
   return withState(user);
 });

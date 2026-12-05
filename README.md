@@ -1,8 +1,8 @@
 # Collect
 
-Full-screen profiles, one person at a time. Collectors browse, collect (free), like, subscribe to premium posts (monthly), pay to message and request custom photos or videos. People who want to be collected post photos and videos, switch on Available (needs the premium account: $125/week or $395/month, paid in BTC at the live rate), deliver requests and see earnings.
+Full-screen profiles, one person at a time. Collectors browse, collect (free), like, subscribe to premium posts (monthly), pay to message and request custom photos or videos. People who want to be collected post photos and videos, switch on Available (needs the premium account: $125/week or $395/month) to show on the map at their city and up to four more named places, deliver requests and see earnings.
 
-**Currency is bitcoin.** Every amount is stored as whole satoshis (1 BTC = 100,000,000 sats) and shown in BTC (e.g. ₿0.0001). Limits live in `src/server/money.js`.
+**Prices in dollars, paid in bitcoin.** Prices are set and shown in US dollars (stored as whole cents). Every payment is converted to whole satoshis (1 BTC = 100,000,000 sats) at the live BTC/USD rate (`src/server/btcprice.js`: Coinbase, then Kraken, then CoinGecko) and charged from the bitcoin wallet; the app sends the amount it showed and the server accepts it within 2%. Balances and earnings are kept in sats. Limits live in `src/server/money.js`.
 
 **Payments are demo-only.** Wallet top-ups, subscriptions, earnings and payouts are simulated; no bitcoin moves. Subscriptions renew automatically from the wallet (`src/server/subscriptions.js`).
 

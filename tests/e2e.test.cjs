@@ -150,14 +150,15 @@ async function signup(page, role, name, email) {
       await A.locator('#tags [data-v="Art"]').click();
       await A.locator('#tags [data-v="Film"]').click();
       await A.locator('#msw').click();
-      if ((await A.locator('#f-prem').inputValue()) !== '0.0001') throw new Error('premium default should be 0.0001 BTC');
-      await A.locator('#f-msg').fill('0.00004');
-      await A.locator('[data-sats="f-msg"]', { hasText: '= 4,000 sats' }).waitFor();
-      await A.locator('#f-cus').fill('0.00016');
-      await A.locator('#f-prem').fill('0.0000001');
+      // Prices are in dollars; the mock price feed says $100,000 per BTC, so $1 = ₿0.00001.
+      if ((await A.locator('#f-prem').inputValue()) !== '8') throw new Error('premium default should be $8');
+      await A.locator('#f-msg').fill('4');
+      await A.locator('[data-sats="f-msg"]', { hasText: 'Paid in bitcoin: about ₿0.00004 today' }).waitFor();
+      await A.locator('#f-cus').fill('16');
+      await A.locator('#f-prem').fill('0.50');
       await A.locator('#ssave').click();
-      await A.locator('#serr', { hasText: 'Set a premium subscription price from ₿0.00001 to ₿0.005.' }).waitFor();
-      await A.locator('#f-prem').fill('0.0001');
+      await A.locator('#serr', { hasText: 'Set a premium subscription price from $1 to $500 a month.' }).waitFor();
+      await A.locator('#f-prem').fill('10');
       await shot(A, '02-setup');
       await A.locator('#ssave').click();
       await toast(A, /You’re live/);
@@ -175,10 +176,11 @@ async function signup(page, role, name, email) {
       await A.locator('.sheet [data-act="pper"][data-v="week"]').click();
       await A.locator('.sheet p', { hasText: '≈ ₿0.00125 at $100,000 per BTC' }).waitFor();
       await A.locator('.sheet [data-act="psub"][disabled]').waitFor();
-      await A.locator('.sheet [data-act="topup"][data-v="125000"]').click();
-      await toast(A, /Added ₿0\.00125(?!\d)/);
+      await A.locator('.sheet .payrow', { hasText: 'You pay in bitcoin₿0.00125' }).waitFor();
+      await A.locator('.sheet [data-act="topup"][data-v="125000"]', { hasText: 'Add $125' }).click();
+      await toast(A, /Added \$125 of bitcoin \(₿0\.00125\)/);
       await shot(A, '03b-plan');
-      await A.locator('.sheet [data-act="psub"]:not([disabled])', { hasText: 'Subscribe for ₿0.00125' }).click();
+      await A.locator('.sheet [data-act="psub"]:not([disabled])', { hasText: 'Subscribe for $125/week' }).click();
       await toast(A, /Premium account is active/);
       await A.locator('[data-act="avail"][aria-checked="true"]').waitFor();
       await A.locator('.avrow', { hasText: 'Showing in Available' }).waitFor();
@@ -198,6 +200,35 @@ async function signup(page, role, name, email) {
       await toast(A, /Renewal is back on/);
       await A.locator('.sheet [data-act="close"]').last().click();
       await A.locator('[data-act="avail"][aria-checked="true"]').waitFor();
+    });
+
+    await step('creator opens Available now from the pin button and manages places', async () => {
+      await A.locator('nav.tabs .mid.live[data-act="availsheet"]').click();
+      await A.locator('.sheet h3', { hasText: 'Available now' }).waitFor();
+      await A.locator('.sheet .avrow', { hasText: 'Showing in Porto until' }).waitFor();
+      await A.locator('.sheet .li', { hasText: 'Your city' }).filter({ hasText: 'Porto' }).waitFor();
+      await A.locator('#plname').fill('Ribeira');
+      await A.locator('#plf button[type="submit"]').click();
+      await toast(A, /Added Ribeira/);
+      await A.locator('.sheet .mpin.on', { hasText: 'Ribeira' }).waitFor();
+      await A.locator('.sheet .avrow', { hasText: 'Showing at 2 places until' }).waitFor();
+      await A.locator('#plname').fill('Foz');
+      await A.locator('#plname').press('Enter');
+      await toast(A, /Added Foz/);
+      await A.locator('.sheet .li', { hasText: 'Foz' }).waitFor();
+      await A.locator('.sheet [data-act="plrm"][aria-label="Remove Foz"]').click();
+      await toast(A, /Removed Foz/);
+      if (await A.locator('.sheet .li', { hasText: 'Foz' }).count()) throw new Error('Foz not removed');
+      await A.locator('.sheet [data-act="avail"]').click();
+      await A.locator('.sheet [data-act="avail"][aria-checked="false"]').waitFor();
+      await A.locator('nav.tabs .mid[data-act="availsheet"]:not(.live)').waitFor();
+      await A.locator('.sheet [data-act="avail"]').click();
+      await A.locator('.sheet [data-act="avail"][aria-checked="true"]').waitFor();
+      await A.locator('nav.tabs .mid.live').waitFor();
+      await shot(A, '03c-available-now');
+      await A.locator('.sheet [data-act="close"]').last().click();
+      await A.locator('.rowb[data-act="availsheet"]', { hasText: 'Porto +1' }).waitFor();
+      await A.locator('.avrow', { hasText: 'at 2 places' }).waitFor();
     });
 
     await step('creator adds a premium post with caption', async () => {
@@ -261,12 +292,15 @@ async function signup(page, role, name, email) {
       await B.locator('.pw [data-act="buy"][data-k="premium"]').click();
       await B.locator('.sheet h3', { hasText: 'Subscribe to premium' }).waitFor();
       await B.locator('.sheet .price', { hasText: 'per month' }).waitFor();
-      await B.locator('.sheet [data-act="pay"][disabled]').waitFor();
-      await B.locator('.sheet [data-act="topup"][data-v="25000"]').click();
-      await toast(B, /Added ₿0\.00025(?!\d)/);
+      await B.locator('.sheet .price', { hasText: '$10' }).waitFor();
+      await B.locator('.sheet [data-act="pay"][disabled]', { hasText: 'Subscribe for $10/month' }).waitFor();
+      await B.locator('.sheet .payrow', { hasText: '₿0.0001' }).waitFor();
+      await B.locator('.sheet [data-act="topup"][data-v="10000"]', { hasText: 'Add $10' }).waitFor();
+      await B.locator('.sheet [data-act="topusd"][data-v="2500"]').click();
+      await toast(B, /Added \$25 of bitcoin \(₿0\.00025\)/);
       await B.locator('.sheet [data-act="pay"]:not([disabled])').click();
       await B.locator('.sheet h3', { hasText: 'You’re subscribed' }).waitFor();
-      await B.locator('.sheet .rcpt', { hasText: /₿0\.0001(?!\d)/ }).waitFor();
+      await B.locator('.sheet .rcpt', { hasText: '$10' }).filter({ hasText: /₿0\.0001(?!\d)/ }).waitFor();
       await shot(B, '06-unlocked');
       await B.locator('.sheet [data-act="profile"][data-tab="Premium"]').click();
       await B.locator('.g3 .tile[data-sc="premium"]').first().waitFor();
@@ -285,7 +319,7 @@ async function signup(page, role, name, email) {
     await step('collector pays to message and sends a message', async () => {
       await B.locator('.row2 [data-act="chat"]').click();
       await B.locator('.sheet h3', { hasText: 'Unlock messaging' }).waitFor();
-      await B.locator('.sheet [data-act="pay"]').click();
+      await B.locator('.sheet [data-act="pay"]', { hasText: 'Unlock for $4' }).click();
       await B.locator('.sheet h3', { hasText: 'Messaging unlocked' }).waitFor();
       await B.locator('.sheet [data-act="chat"]').click();
       await B.locator('#cin').fill('Hi Ava! Love your work.');
@@ -300,8 +334,10 @@ async function signup(page, role, name, email) {
       await B.locator('[data-act="custom"]').click();
       await B.locator('#cnote').fill('A painting of the river at dusk, please');
       await B.locator('.sheet [data-act="creq"][disabled]').waitFor();
-      await B.locator('.sheet [data-act="topup"][data-v="10000"]').click();
-      await toast(B, /Added ₿0\.0001(?!\d)/);
+      await B.locator('.sheet [data-act="creq"]', { hasText: 'Send request for $16' }).waitFor();
+      await B.locator('.sheet [data-act="topup"][data-v="5000"]', { hasText: 'Add $5' }).waitFor();
+      await B.locator('.sheet [data-act="topusd"][data-v="1000"]').click();
+      await toast(B, /Added \$10 of bitcoin \(₿0\.0001\)/);
       if ((await B.locator('#cnote').inputValue()) !== 'A painting of the river at dusk, please') throw new Error('note lost on redraw');
       await B.locator('.sheet [data-act="creq"]:not([disabled])').click();
       await B.locator('.sheet h3', { hasText: 'Request sent' }).waitFor();
@@ -348,6 +384,8 @@ async function signup(page, role, name, email) {
       await A.locator('[data-act="back"]').first().click();
       await A.locator('[data-act="go"][data-v="earnings"]').first().click();
       await A.locator('.card .big', { hasText: /₿0\.00024(?!\d)/ }).waitFor();
+      await A.locator('.card .kv', { hasText: '$24' }).waitFor(); // 80% of $10 + $4 + $16
+      await A.locator('.li', { hasText: 'requested a custom photo' }).filter({ hasText: '+$12.80' }).waitFor();
       await A.locator('[data-act="withdraw"]').click();
       await A.locator('[data-act="withdraw"]', { hasText: 'Tap again' }).click();
       await toast(A, /₿0\.00024 withdrawn/);
@@ -368,7 +406,9 @@ async function signup(page, role, name, email) {
       await tab(B, 'me');
       await B.locator('.rowb', { hasText: /₿0\.00005(?!\d)/ }).waitFor();
       await B.locator('.li', { hasText: `Custom photo from ${aName}` }).waitFor();
-      await B.locator('.card .big', { hasText: /₿0\.0003(?!\d)/ }).waitFor();
+      await B.locator('.card .big', { hasText: '$30' }).waitFor();
+      await B.locator('.li', { hasText: `Custom photo from ${aName}` }).filter({ hasText: '−$16' }).filter({ hasText: '₿0.00016' }).waitFor();
+      await B.locator('.li', { hasText: 'Added bitcoin' }).filter({ hasText: '+$25' }).waitFor();
       await shot(B, '10-collector-me');
     });
 
@@ -443,9 +483,16 @@ async function signup(page, role, name, email) {
 
     await step('map shows available people', async () => {
       await tab(B, 'map');
-      await B.locator(`.pin[data-pid="${aId}"]`).waitFor();
+      await B.locator(`.pin[data-pid="${aId}"]`).first().waitFor();
       await B.locator('.mrow h2', { hasText: 'available' }).waitFor();
+      // Available at the city and at one more place: a pin at each.
+      if ((await B.locator(`.pin[data-pid="${aId}"]`).count()) !== 2) throw new Error('expected a pin at Porto and one at Ribeira');
+      await B.locator(`.mc[data-pid="${aId}"]`, { hasText: 'Porto +1' }).waitFor();
       await shot(B, '12-map');
+      await B.locator(`.pin[aria-label="${aName}, Ribeira"]`).click();
+      await B.locator('.pb p', { hasText: 'Available in Porto and Ribeira' }).waitFor();
+      await B.locator('[data-act="back"]').first().click();
+      await B.locator('.mtop h1', { hasText: 'Nearby' }).waitFor();
     });
 
     await step('filters and search work', async () => {

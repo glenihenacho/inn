@@ -3,11 +3,13 @@ import { isAdmin } from './auth.js';
 import { BLOB_ACCESS, mediaUrls, storageConfigured } from './storage.js';
 import { FEE, PLANS } from './money.js';
 import { renewDue } from './subscriptions.js';
+import { btcUsd } from './btcprice.js';
 const FEED_LIMIT = 200;
 const THREAD_KEEP = 200;
 
 const ms = (d) => (d ? new Date(d).getTime() : 0);
 const sats = (v) => Math.round(Number(v) || 0); // bigint columns arrive as strings
+const dollars = (cents) => (cents == null ? null : Number(cents) / 100);
 
 function mediaOut(row, urls) {
   const t = row.kind === 'art' ? 'art' : row.kind;
@@ -46,14 +48,17 @@ export async function buildState(sessionUser) {
   const user = head.rows[0];
   const ts = user.ts;
 
+  // The app shows dollar prices with their bitcoin amount at this rate. It doesn't wait long for a refresh,
+  // and never more than 2.5 s even with no stored rate (payments then stay paused in the app until one arrives).
+  const rateP = Promise.race([btcUsd({ waitMs: 300 }), new Promise((r) => setTimeout(r, 2500, null))]).catch(() => null);
   const [blocksR, myColR, colMeR, myLikesR, likesMeR, buysR, salesR, msgsR, readsR, walletR, delivR, subsR, subscribersR] = await Promise.all([
     q('select blocker_id, blocked_id from blocks where blocker_id = $1 or blocked_id = $1', [uid]),
     q('select profile_id, created_at from collects where collector_id = $1', [uid]),
     q('select collector_id, created_at from collects where profile_id = $1', [uid]),
     q('select profile_id, created_at from likes where liker_id = $1', [uid]),
     q('select liker_id, created_at from likes where profile_id = $1', [uid]),
-    q('select id, seller_id, kind, amount_sats, note, media_type, renewal, created_at from purchases where buyer_id = $1 order by created_at', [uid]),
-    q('select id, buyer_id, kind, amount_sats, note, media_type, renewal, created_at from purchases where seller_id = $1 order by created_at', [uid]),
+    q('select id, seller_id, kind, amount_sats, usd_cents, note, media_type, renewal, created_at from purchases where buyer_id = $1 order by created_at', [uid]),
+    q('select id, buyer_id, kind, amount_sats, usd_cents, note, media_type, renewal, created_at from purchases where seller_id = $1 order by created_at', [uid]),
     q(
       `select id, sender_id, recipient_id, body, created_at from messages
         where sender_id = $1 or recipient_id = $1 order by id desc limit 4000`,
@@ -116,7 +121,7 @@ export async function buildState(sessionUser) {
   const delivRows = delivR.rows;
   const delivIds = delivRows.map((d) => d.purchase_id);
 
-  const [mediaR, likeCountR, dmediaR] = await Promise.all([
+  const [mediaR, likeCountR, dmediaR, placesR] = await Promise.all([
     pids.length
       ? q(
           `select id, owner_id, kind, pathname, url, seed, caption, tier, position, created_at
@@ -134,6 +139,9 @@ export async function buildState(sessionUser) {
           [delivIds]
         )
       : { rows: [] },
+    pids.length
+      ? q('select id, user_id, name, pos_x, pos_y from profile_locations where user_id = any($1::text[]) order by created_at, id', [pids])
+      : { rows: [] },
   ]);
 
   // Premium posts are visible while the viewer's subscription to that creator is paid up.
@@ -149,30 +157,43 @@ export async function buildState(sessionUser) {
     mediaBy.set(row.owner_id, list);
   }
   const likeCount = new Map(likeCountR.rows.map((r) => [r.profile_id, r.n]));
+  const placesBy = new Map();
+  for (const r of placesR.rows) {
+    const list = placesBy.get(r.user_id) || [];
+    list.push({ id: r.id, name: r.name, pos: { x: Number(r.pos_x), y: Number(r.pos_y) } });
+    placesBy.set(r.user_id, list);
+  }
 
-  const profiles = profRows.map((p) => ({
+  const profiles = profRows.map((p) => {
+    // Available needs a paid-up premium account (sample profiles are exempt).
+    const paid = p.is_sample || p.plan_active;
+    const available = paid && !!p.available_until && ms(p.available_until) > Date.now();
+    return {
     id: p.user_id,
     name: p.name,
     age: p.age,
     city: p.city,
     bio: p.bio,
     interests: p.interests || [],
+    // Prices are US dollars in whole cents.
     premiumPrice: p.premium_price,
     msgPrice: p.msg_price,
     customOn: p.custom_on,
     customPrice: p.custom_price,
     media: mediaBy.get(p.user_id) || [],
-    // Available needs a paid-up premium account (sample profiles are exempt).
-    available: (p.is_sample || p.plan_active) && !!p.available_until && ms(p.available_until) > Date.now(),
+    available,
     availableSince: ms(p.available_since),
-    availableUntil: p.is_sample || p.plan_active ? ms(p.available_until) : 0,
+    availableUntil: paid ? ms(p.available_until) : 0,
     sample: !!p.is_sample,
     pos: { x: Number(p.pos_x), y: Number(p.pos_y) },
+    // Extra places are shown to others only while the person is available; the owner always sees theirs.
+    places: p.user_id === uid || available ? placesBy.get(p.user_id) || [] : [],
     createdAt: ms(p.created_at),
     updatedAt: ms(p.updated_at),
     likes: likeCount.get(p.user_id) || 0,
     hidden: p.user_id === uid ? !!p.hidden_at : false,
-  }));
+    };
+  });
 
   const dmediaBy = new Map();
   for (const row of dmediaR.rows) {
@@ -194,6 +215,7 @@ export async function buildState(sessionUser) {
     pid: b.seller_id || null,
     at: ms(b.created_at),
     amount: sats(b.amount_sats),
+    usd: dollars(b.usd_cents),
     note: b.note || '',
     mt: b.media_type,
     renewal: !!b.renewal,
@@ -204,6 +226,7 @@ export async function buildState(sessionUser) {
     buyer: s.buyer_id || null,
     at: ms(s.created_at),
     amount: sats(s.amount_sats),
+    usd: dollars(s.usd_cents),
     note: s.note || '',
     mt: s.media_type,
     renewal: !!s.renewal,
@@ -242,10 +265,10 @@ export async function buildState(sessionUser) {
   const payouts = [];
   const plans = [];
   for (const w of walletR.rows) {
-    const item = { at: ms(w.created_at), amount: sats(w.amount_sats) };
+    const item = { at: ms(w.created_at), amount: sats(w.amount_sats), usd: dollars(w.usd_cents) };
     if (w.kind === 'topup') topups.push(item);
     else if (w.kind === 'payout') payouts.push(item);
-    else plans.push({ ...item, period: w.note, usd: (Number(w.usd_cents) || 0) / 100 });
+    else plans.push({ ...item, period: w.note });
   }
 
   const subs = subsR.rows
@@ -255,7 +278,7 @@ export async function buildState(sessionUser) {
       pid: x.creator_id || null,
       period: x.period,
       price: sats(x.price_sats),
-      usd: x.usd_cents == null ? null : Number(x.usd_cents) / 100,
+      usd: dollars(x.usd_cents),
       active: !!x.active,
       autoRenew: !!x.auto_renew,
       end: ms(x.current_period_end),
@@ -263,6 +286,7 @@ export async function buildState(sessionUser) {
       since: ms(x.created_at),
     }));
 
+  const rate = await rateP;
   return {
     ts,
     me: {
@@ -292,7 +316,8 @@ export async function buildState(sessionUser) {
       storage: storageConfigured(),
       blobAccess: BLOB_ACCESS,
       fee: FEE,
-      currency: 'BTC',
+      currency: 'BTC', // prices are in USD; payments, balances and earnings are in bitcoin
+      btcUsd: rate ? { usd: rate.usd, at: rate.at } : null,
       plans: Object.fromEntries(Object.entries(PLANS).map(([k, v]) => [k, { usd: v.usdCents / 100 }])),
     },
   };

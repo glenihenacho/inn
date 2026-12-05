@@ -15,7 +15,7 @@ export default function Privacy() {
         <h2>What we store</h2>
         <ul>
           <li><b>Account:</b> your name and email address. You sign in with one-time codes we email you, so there’s no password to store. Codes are kept only in scrambled (hashed) form and expire after 10 minutes.</li>
-          <li><b>Profile:</b> if you set one up, your display name, age, city, bio, interests, prices, and the photos and videos you add.</li>
+          <li><b>Profile:</b> if you set one up, your display name, age, city, bio, interests, prices, the places you add for Available, and the photos and videos you add.</li>
           <li><b>Activity:</b> who you collect and like, your demo purchases, top-ups and payouts, custom requests and deliveries, messages, blocks and reports.</li>
           <li><b>Security data:</b> your IP address is used briefly to limit sign-in and sign-up attempts.</li>
         </ul>
@@ -31,7 +31,7 @@ export default function Privacy() {
         </ul>
 
         <h2>Photos and location</h2>
-        <p>Photos you upload are re-saved in your browser before upload, which removes the location and camera details phones attach to them. Videos are uploaded as they are, so they may still contain that information. Map pins in Collect are illustrative and never show where anyone really is.</p>
+        <p>Photos you upload are re-saved in your browser before upload, which removes the location and camera details phones attach to them. Videos are uploaded as they are, so they may still contain that information. Map pins in Collect are illustrative and never show where anyone really is. Collect never reads your device’s location. Places you add for Available are names you type, and other people see them only while you’re available. You can remove them at any time.</p>
 
         <h2>Cookies</h2>
         <p>Collect uses one essential cookie to keep you signed in. There are no advertising or tracking cookies.</p>

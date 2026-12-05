@@ -1,6 +1,7 @@
 // API-level tests against a running server (BASE) backed by Postgres and the mock Blob API.
 // Run: BASE=http://127.0.0.1:3100 VERCEL_BLOB_API_URL=http://127.0.0.1:4555/api/blob DATABASE_URL=postgres://… node tests/api.test.mjs
 // The server must use the mock price feed (BTC_USD_URL=http://127.0.0.1:4555/btc-usd, BTC_USD_CACHE_MS=1).
+// Prices are in US cents and payments in sats; at the mock's $100,000 per BTC, $1 = 1,000 sats.
 // DATABASE_URL lets the subscription tests move a period's end into the past instead of waiting a week.
 import { uploadPresigned } from '@vercel/blob/client';
 import pg from 'pg';
@@ -136,7 +137,8 @@ async function main() {
   check('A role collected', r.data.state.prefs.role === 'collected', r.data.state.prefs);
   check('samples visible', r.data.state.profiles.filter((p) => p.sample).length === 6, r.data.state.profiles.length);
   const maya = r.data.state.profiles.find((p) => p.id === 'sample-maya');
-  check('sample prices are in sats', maya && maya.premiumPrice === 8000 && maya.msgPrice === 0 && maya.customPrice === 25000, maya);
+  check('sample prices are in dollars (cents)', maya && maya.premiumPrice === 800 && maya.msgPrice === 0 && maya.customPrice === 2500, maya);
+  check('state carries the live BTC rate', r.data.state.config.btcUsd && r.data.state.config.btcUsd.usd === 100000, r.data.state.config);
   const aId = r.data.state.me.id;
   const A2 = new Client('A2');
   r = await signin(A2, aEmail, { name: 'Dup' });
@@ -185,7 +187,7 @@ async function main() {
   check('upload token requires auth', r.status === 401, r);
 
   // --- profile
-  const prof = { name: 'Ava', age: 25, city: 'Porto', bio: 'Hi there', interests: ['Art', 'Film'], premiumPrice: 12345, msgPrice: 3000, customOn: true, customPrice: 20000 };
+  const prof = { name: 'Ava', age: 25, city: 'Porto', bio: 'Hi there', interests: ['Art', 'Film'], premiumPrice: 1235, msgPrice: 300, customOn: true, customPrice: 2000 };
   r = await A.put('profile', { ...prof, media: [{ art: 5, tier: 'premium' }] });
   check('profile needs a public post', r.status === 400, r);
   r = await A.put('profile', { ...prof, age: 17, media: [{ id: m1, tier: 'public' }] });
@@ -195,19 +197,19 @@ async function main() {
   r = await A.put('profile', { ...prof, media: [{ id: 'm_doesnotexist000', tier: 'public' }] });
   check('profile rejects unknown media', r.status === 400, r);
   r = await A.put('profile', { ...prof, premiumPrice: 0, media: [{ id: m1, tier: 'public' }] });
-  check('profile rejects 0-sat premium', r.status === 400, r);
-  r = await A.put('profile', { ...prof, premiumPrice: 999, media: [{ id: m1, tier: 'public' }] });
-  check('profile rejects premium below 1,000 sats', r.status === 400 && /₿0\.00001/.test(r.data.error.message), r.data);
-  r = await A.put('profile', { ...prof, premiumPrice: 500001, media: [{ id: m1, tier: 'public' }] });
-  check('profile rejects premium above ₿0.005', r.status === 400, r);
+  check('profile rejects a $0 premium price', r.status === 400, r);
+  r = await A.put('profile', { ...prof, premiumPrice: 99, media: [{ id: m1, tier: 'public' }] });
+  check('profile rejects premium below $1', r.status === 400 && r.data.error.message.includes('from $1 to $500 a month'), r.data);
+  r = await A.put('profile', { ...prof, premiumPrice: 50001, media: [{ id: m1, tier: 'public' }] });
+  check('profile rejects premium above $500', r.status === 400, r);
   r = await A.put('profile', { ...prof, premiumPrice: 1234.5, media: [{ id: m1, tier: 'public' }] });
-  check('profile rejects fractional sats', r.status === 400, r);
-  r = await A.put('profile', { ...prof, customPrice: 1000001, media: [{ id: m1, tier: 'public' }] });
-  check('profile rejects custom above ₿0.01', r.status === 400, r);
+  check('profile rejects fractional cents', r.status === 400, r);
+  r = await A.put('profile', { ...prof, customPrice: 100001, media: [{ id: m1, tier: 'public' }] });
+  check('profile rejects custom above $1,000', r.status === 400 && r.data.error.message.includes('$1,000'), r);
   r = await A.put('profile', { ...prof, media: [{ id: m1, tier: 'public' }, { art: 5, tier: 'premium' }, { art: 9, tier: 'public' }] });
   check('A profile saved', r.status === 200, r);
   let aProf = r.data && r.data.state.profiles.find((p) => p.id === aId);
-  check('A profile in own state', aProf && aProf.media.length === 3 && aProf.premiumPrice === 12345 && aProf.msgPrice === 3000 && aProf.customPrice === 20000, aProf);
+  check('A profile in own state', aProf && aProf.media.length === 3 && aProf.premiumPrice === 1235 && aProf.msgPrice === 300 && aProf.customPrice === 2000, aProf);
   check('own premium visible to self', aProf && aProf.media[1].locked !== true && aProf.media[1].t === 'art', aProf && aProf.media[1]);
 
   // --- collector B
@@ -231,21 +233,28 @@ async function main() {
   check('A sees like from B', r.data.likesOnMe.some(([l]) => l === bId), r.data.likesOnMe);
 
   // --- wallet & purchases
-  r = await B.post('purchases', { pid: aId, kind: 'premium', price: 12345 });
+  await setRate(100000);
+  r = await B.post('purchases', { pid: aId, kind: 'premium', price: 1235, sats: 12350 });
   check('insufficient funds 402', r.status === 402, r);
   r = await B.post('wallet/topup', { amount: 25 });
   check('odd top-up rejected', r.status === 400, r);
   r = await B.post('wallet/topup', { amount: 25000 });
-  check('top-up 25,000 sats', r.status === 200 && r.data.state.wallet.balance === 25000 && r.data.state.config.currency === 'BTC', r.data && r.data.state && r.data.state.wallet);
-  r = await B.post('purchases', { pid: aId, kind: 'premium', price: 5000 });
-  check('stale price 409', r.status === 409 && r.data.error.code === 'price_changed' && r.data.error.message.includes('₿0.00012345') && r.data.state, r.data);
-  r = await B.post('purchases', { pid: aId, kind: 'premium', price: 12345 });
-  check('buy premium', r.status === 200 && r.data.state.wallet.balance === 12655 && r.data.purchaseId, r.data && r.data.state && r.data.state.wallet);
+  check('top-up 25,000 sats, worth $25 at the time', r.status === 200 && r.data.added === 25000 && r.data.usd === 25 && r.data.state.wallet.balance === 25000 && r.data.state.wallet.topups[0].usd === 25 && r.data.state.config.currency === 'BTC', r.data && r.data.state && r.data.state.wallet);
+  r = await B.post('purchases', { pid: aId, kind: 'premium', price: 500, sats: 5000 });
+  check('stale dollar price 409', r.status === 409 && r.data.error.code === 'price_changed' && r.data.error.message.includes('$12.35') && r.data.state, r.data);
+  r = await B.post('purchases', { pid: aId, kind: 'premium', price: 1235, sats: 11000 });
+  check('bitcoin amount off by more than 2% is refused', r.status === 409 && r.data.error.code === 'price_changed' && r.data.error.message.includes('₿0.0001235') && r.data.state && r.data.state.wallet.balance === 25000, r.data);
+  r = await B.post('purchases', { pid: aId, kind: 'premium', price: 1235 });
+  check('a payment needs the bitcoin amount', r.status === 409, r);
+  r = await B.post('purchases', { pid: aId, kind: 'premium', price: 1235, sats: 12350 });
+  check('buy premium: $12.35 paid as 12,350 sats', r.status === 200 && r.data.state.wallet.balance === 12650 && r.data.purchaseId, r.data && r.data.state && r.data.state.wallet);
+  const pb = r.data.state.buys.find((b) => b.kind === 'premium');
+  check('purchase records the dollar price and the sats', pb && pb.usd === 12.35 && pb.amount === 12350, pb);
   bView = r.data.state.profiles.find((p) => p.id === aId);
   check('premium unlocked for B', bView.media[1].locked !== true && bView.media[1].id, bView.media[1]);
-  r = await B.post('purchases', { pid: aId, kind: 'premium', price: 12345 });
-  check('premium not charged twice', r.status === 200 && r.data.already === true && r.data.state.wallet.balance === 12655, r.data && { a: r.data.already, w: r.data.state && r.data.state.wallet });
-  r = await B.post('purchases', { pid: bId, kind: 'premium', price: 12345 });
+  r = await B.post('purchases', { pid: aId, kind: 'premium', price: 1235, sats: 12350 });
+  check('premium not charged twice', r.status === 200 && r.data.already === true && r.data.state.wallet.balance === 12650, r.data && { a: r.data.already, w: r.data.state && r.data.state.wallet });
+  r = await B.post('purchases', { pid: bId, kind: 'premium', price: 1235, sats: 12350 });
   check('cannot buy from self', r.status === 400, r);
   let capHit = null;
   for (let i = 0; i < 40; i++) {
@@ -272,14 +281,14 @@ async function main() {
   check('long message rejected', r.status === 400, r);
   r = await B.get('thread/' + aId);
   check('thread endpoint', r.status === 200 && r.data.thread.length === 2, r);
-  r = await B.post('purchases', { pid: aId, kind: 'msg', price: 3000 });
+  r = await B.post('purchases', { pid: aId, kind: 'msg', price: 300, sats: 3000 });
   check('buy messaging', r.status === 200 && r.data.state.buys.some((b) => b.kind === 'msg' && b.pid === aId), r.status);
 
   // --- custom request & delivery
-  r = await B.post('purchases', { pid: aId, kind: 'custom', price: 20000, note: 'hey', mt: 'video' });
+  r = await B.post('purchases', { pid: aId, kind: 'custom', price: 2000, sats: 19800, note: 'hey', mt: 'video' });
   check('custom needs a real note', r.status === 400, r);
-  r = await B.post('purchases', { pid: aId, kind: 'custom', price: 20000, note: 'A sunset photo please', mt: 'photo' });
-  check('custom request bought', r.status === 200 && r.data.purchaseId, r);
+  r = await B.post('purchases', { pid: aId, kind: 'custom', price: 2000, sats: 19800, note: 'A sunset photo please', mt: 'photo' });
+  check('custom request bought for the shown amount (within 2%)', r.status === 200 && r.data.purchaseId && r.data.state.buys.find((b) => b.id === r.data.purchaseId).amount === 19800, r);
   const reqId = r.data.purchaseId;
   r = await B.post('deliveries', { purchaseId: reqId, items: [{ art: 3 }] });
   check('buyer cannot deliver', r.status === 404, r);
@@ -300,9 +309,11 @@ async function main() {
   // --- earnings
   r = await A.get('state');
   const salesTotal = r.data.sales.reduce((s, x) => s + x.amount, 0);
-  check('A sales recorded', r.data.sales.length === 3 && salesTotal === 35345, r.data.sales);
+  const salesUsd = r.data.sales.reduce((s, x) => s + x.usd, 0);
+  check('A sales recorded in sats with their dollar prices', r.data.sales.length === 3 && salesTotal === 35150 && Math.abs(salesUsd - 35.35) < 1e-9, r.data.sales);
   r = await A.post('wallet/payout', {});
-  check('A payout', r.status === 200 && r.data.state.wallet.payouts.length === 1 && r.data.state.wallet.payouts[0].amount === 9876 + 2400 + 16000, r.data && r.data.state && r.data.state.wallet);
+  const po = r.data && r.data.state.wallet.payouts[0];
+  check('A payout', r.status === 200 && r.data.state.wallet.payouts.length === 1 && po.amount === 9880 + 2400 + 15840 && po.usd === 28.12, r.data && r.data.state && r.data.state.wallet);
   r = await A.post('wallet/payout', {});
   check('no double payout', r.status === 400, r);
 
@@ -311,34 +322,37 @@ async function main() {
   r = await B.get('state');
   let bBal = r.data.wallet.balance;
   let bSub = subOf(r.data, 'premium', aId);
-  check('premium is a monthly subscription', bSub && bSub.active && bSub.autoRenew && bSub.period === 'month' && bSub.price === 12345 && bSub.end > Date.now() + 27 * 864e5, bSub);
+  check('premium is a monthly subscription', bSub && bSub.active && bSub.autoRenew && bSub.period === 'month' && bSub.price === 12350 && bSub.usd === 12.35 && bSub.end > Date.now() + 27 * 864e5, bSub);
   r = await A.get('state');
   check('creator sees 1 subscriber', r.data.subscribers === 1, r.data.subscribers);
   r = await B.post('subscriptions/renewal', { kind: 'premium', pid: aId, on: false });
   bSub = r.data && subOf(r.data.state, 'premium', aId);
   check('cancel renewal keeps access to the end', r.status === 200 && bSub.autoRenew === false && bSub.active && r.data.state.profiles.find((p) => p.id === aId).media.some((m) => m.tier === 'premium' && !m.locked), r.data);
-  r = await B.post('purchases', { pid: aId, kind: 'premium', price: 12345 });
+  r = await B.post('purchases', { pid: aId, kind: 'premium', price: 1235, sats: 12350 });
   bSub = r.data && subOf(r.data.state, 'premium', aId);
   check('subscribing while canceled resumes without a charge', r.status === 200 && r.data.already === true && bSub.autoRenew === true && r.data.state.wallet.balance === bBal, r.data);
   await expire(bId, 'premium');
   r = await B.get('state');
   bSub = subOf(r.data, 'premium', aId);
-  check('premium renews from the wallet when the period ends', bSub.active && bSub.end > Date.now() + 27 * 864e5 && r.data.wallet.balance === bBal - 12345 && r.data.buys.filter((b) => b.kind === 'premium').length === 2 && r.data.buys.some((b) => b.kind === 'premium' && b.renewal), { bSub, bal: r.data.wallet.balance, bBal });
-  bBal -= 12345;
+  check('premium renews from the wallet when the period ends', bSub.active && bSub.end > Date.now() + 27 * 864e5 && r.data.wallet.balance === bBal - 12350 && r.data.buys.filter((b) => b.kind === 'premium').length === 2 && r.data.buys.some((b) => b.kind === 'premium' && b.renewal), { bSub, bal: r.data.wallet.balance, bBal });
+  bBal -= 12350;
+  await setRate(125000); // $12.35 = 9,880 sats
   await expire(bId, 'premium');
   r = await A.get('state');
-  check('renewal also settles when the creator loads', r.data.sales.filter((x) => x.kind === 'premium').length === 3 && r.data.sales.filter((x) => x.renewal).length === 2, r.data.sales);
-  bBal -= 12345;
+  const lastSale = r.data.sales.filter((x) => x.kind === 'premium').sort((a, b) => b.at - a.at)[0];
+  check('renewal also settles when the creator loads, in sats at the rate of the day', r.data.sales.filter((x) => x.kind === 'premium').length === 3 && r.data.sales.filter((x) => x.renewal).length === 2 && lastSale.amount === 9880 && lastSale.usd === 12.35, r.data.sales);
+  bBal -= 9880;
+  await setRate(100000);
   aProf = r.data.profiles.find((p) => p.id === aId);
-  r = await A.put('profile', { ...prof, premiumPrice: 13000, media: aProf.media.map((m) => ({ id: m.id, tier: m.tier })) });
+  r = await A.put('profile', { ...prof, premiumPrice: 1300, media: aProf.media.map((m) => ({ id: m.id, tier: m.tier })) });
   check('creator raises the premium price', r.status === 200, r);
   await expire(bId, 'premium');
   r = await B.get('state');
   bSub = subOf(r.data, 'premium', aId);
   bView = r.data.profiles.find((p) => p.id === aId);
   check('a price rise ends the subscription instead of charging', !bSub.active && bSub.reason === 'price_up' && r.data.wallet.balance === bBal && bView.media.filter((m) => m.tier === 'premium').every((m) => m.locked), { bSub, bal: r.data.wallet.balance, bBal });
-  r = await B.post('purchases', { pid: aId, kind: 'premium', price: 13000 });
-  check('resubscribe at the new price', r.status === 200 && r.data.already === false && r.data.state.wallet.balance === bBal - 13000 && subOf(r.data.state, 'premium', aId).active, r.data);
+  r = await B.post('purchases', { pid: aId, kind: 'premium', price: 1300, sats: 13000 });
+  check('resubscribe at the new price', r.status === 200 && r.data.already === false && r.data.state.wallet.balance === bBal - 13000 && subOf(r.data.state, 'premium', aId).active && subOf(r.data.state, 'premium', aId).usd === 13, r.data);
   await db.query('update users set balance_sats = 5 where id = $1', [bId]);
   await expire(bId, 'premium');
   r = await B.get('state');
@@ -348,6 +362,10 @@ async function main() {
   check('an ended subscription cannot be resumed', r.status === 404, r);
   r = await B.post('wallet/topup', { amount: 500000 });
   check('top-up any whole-sat amount', r.status === 200 && r.data.state.wallet.balance === 500005, r.data && r.data.state && r.data.state.wallet);
+  r = await B.post('wallet/topup', { usd: 50 });
+  check('dollar top-ups start at $1', r.status === 400, r);
+  r = await B.post('wallet/topup', { usd: 1000 });
+  check('top up $10 of bitcoin at the live rate', r.status === 200 && r.data.added === 10000 && r.data.usd === 10 && r.data.state.wallet.balance === 510005 && r.data.state.wallet.topups[r.data.state.wallet.topups.length - 1].usd === 10, r.data && { added: r.data.added, w: r.data.state && r.data.state.wallet.topups });
 
   // --- premium account: needed for Available, priced in USD, paid in BTC at the live rate
   const Q = new Client('Q');
@@ -404,8 +422,41 @@ async function main() {
   await setRate(100000);
   r = await A.post('availability', { on: true });
   check('availability on', r.status === 200 && r.data.state.profiles.find((p) => p.id === aId).available === true, r.status);
+
+  // --- places: where someone shows on the map while Available, besides their city
+  r = await A.post('locations', { name: '  Bairro   Alto ' });
+  const aLocs = r.data && r.data.state && r.data.state.profiles.find((p) => p.id === aId).places;
+  const l0 = aLocs && aLocs[0];
+  check('add a place', r.status === 200 && aLocs.length === 1 && l0.name === 'Bairro Alto' && l0.pos.x >= 0.1 && l0.pos.x <= 0.9 && l0.pos.y >= 0.12 && l0.pos.y <= 0.56, r.data && (aLocs || r.data));
+  r = await A.post('locations', { name: 'bairro alto' });
+  check('the same place twice is refused', r.status === 400 && r.data.error.code === 'duplicate', r);
+  r = await A.post('locations', { name: 'PORTO' });
+  check('the profile city is refused as a place', r.status === 400 && r.data.error.code === 'duplicate', r);
+  r = await A.post('locations', { name: 'x' });
+  check('a place needs a name', r.status === 400, r);
+  for (const n of ['Belém', 'Alfama', 'Cascais']) r = await A.post('locations', { name: n });
+  check('up to four places', r.status === 200 && r.data.state.profiles.find((p) => p.id === aId).places.length === 4, r.status);
+  r = await A.post('locations', { name: 'Sintra' });
+  check('a fifth place is refused', r.status === 400 && r.data.error.code === 'too_many', r);
+  r = await B.get('state');
+  let bA = r.data.profiles.find((p) => p.id === aId);
+  check('collector sees every place while A is available', bA.available === true && bA.places.map((l) => l.name).join() === 'Bairro Alto,Belém,Alfama,Cascais', bA.places);
+  r = await B.post('locations', { name: 'Somewhere' });
+  check('places need a profile', r.status === 400 && r.data.error.code === 'no_profile', r);
+  r = await B.post('locations/delete', { id: l0.id });
+  check('cannot remove someone else’s place', r.status === 404, r);
+  r = await A.post('locations/delete', { id: l0.id });
+  check('remove a place', r.status === 200 && r.data.state.profiles.find((p) => p.id === aId).places.length === 3, r.status);
+  r = await A.post('locations', { name: 'Bairro Alto' });
+  const again = r.data && r.data.state.profiles.find((p) => p.id === aId).places.find((l) => l.name === 'Bairro Alto');
+  check('a place keeps its spot on the map', again && again.pos.x === l0.pos.x && again.pos.y === l0.pos.y, { again, l0 });
+
   r = await A.post('availability', { on: false });
   check('availability off', r.status === 200 && r.data.state.profiles.find((p) => p.id === aId).available === false, r.status);
+  check('A still sees own places when not available', r.data.state.profiles.find((p) => p.id === aId).places.length === 4, r.status);
+  r = await B.get('state');
+  bA = r.data.profiles.find((p) => p.id === aId);
+  check('places are hidden from others while A is not available', bA.available === false && bA.places.length === 0, bA.places);
 
   // --- posts, media delete
   r = await A.post('posts', { items: [{ art: 11 }, { art: 12 }], tier: 'premium', cap: 'New ones' });

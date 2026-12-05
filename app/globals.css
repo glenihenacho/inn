@@ -39,6 +39,7 @@ p{margin:0}
 .tabs button.on{color:var(--ink);font-weight:700}
 .tabs .mid{min-width:52px;width:52px;height:36px;border-radius:11px;background:#fff;color:var(--bg)}
 .tabs .mid.on{color:var(--bg);box-shadow:0 0 0 2px var(--bg),0 0 0 4px #fff}
+.tabs .mid.live{background:var(--go);color:var(--goink)}
 .bd{position:absolute;top:3px;left:calc(50% + 5px);min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--hi);color:#fff;font-size:11px;font-weight:700;line-height:18px;text-align:center}
 .btn{height:50px;border-radius:14px;border:0;padding:0 18px;font-size:16px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap;text-decoration:none;color:var(--ink);background:none}
 .btn.pri{background:#fff;color:var(--bg)}
@@ -190,6 +191,14 @@ p{margin:0}
 .map>svg{position:absolute;inset:0;width:100%;height:100%}
 .pin{position:absolute;width:50px;height:50px;margin:-25px 0 0 -25px;border-radius:50%;border:3px solid #d8d8de;padding:0;overflow:hidden;background:var(--s3);box-shadow:0 6px 16px rgba(0,0,0,.55)}
 .pin.on{border-color:var(--go)}
+.mmap{position:relative;flex:none;height:170px;border-radius:16px;overflow:hidden;background:#0f1418}
+.mmap>svg{position:absolute;inset:0;width:100%;height:100%}
+.mpin{position:absolute;transform:translate(-50%,-100%);display:flex;flex-direction:column-reverse;align-items:center;gap:2px;color:#d8d8de;pointer-events:none}
+.mpin.on{color:var(--go)}
+.mpin b{font-size:11px;font-weight:600;color:var(--ink);background:rgba(11,11,13,.82);padding:2px 6px;border-radius:8px;max-width:120px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.plf{display:flex;gap:10px;align-items:flex-end}
+.plf .fld{flex:1;min-width:0}
+.plf .btn{flex:none;height:48px}
 .pin>img,.pin>video,.pin>svg,.pin>.ph{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .you{position:absolute;left:50%;top:40%;width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:50%;background:#fff;border:5px solid #0b0b0d;box-shadow:0 0 0 10px rgba(255,255,255,.16)}
 .mtop{position:absolute;top:0;left:0;right:0;display:flex;align-items:center;justify-content:space-between;padding:12px 16px 24px;background:linear-gradient(rgba(15,20,24,.95),rgba(15,20,24,0))}

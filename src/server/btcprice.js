@@ -1,4 +1,5 @@
 import { q } from './db.js';
+import { background } from './http.js';
 
 // Live BTC/USD rate from public price APIs, tried in order. The last good rate is kept in memory and in
 // app_meta, so a brief outage of every source can fall back to a recent rate.
@@ -20,6 +21,9 @@ const sources = () => (process.env.BTC_USD_URL ? [{ url: process.env.BTC_USD_URL
 const sane = (v) => Number.isFinite(v) && v > 1_000 && v < 100_000_000;
 
 let mem = null; // { usd, at }
+let inflight = null;
+let failedAt = 0;
+const RETRY_MS = Math.min(10_000, FRESH_MS); // after every source failed, wait this long before trying again
 
 async function fetchRate() {
   for (const s of sources()) {
@@ -33,6 +37,30 @@ async function fetchRate() {
     }
   }
   return null;
+}
+
+/** One fetch at a time per server instance; resolves to the new { usd, at } or null. */
+function refresh() {
+  if (!inflight && Date.now() - failedAt < RETRY_MS) return Promise.resolve(null);
+  if (!inflight) {
+    inflight = fetchRate()
+      .then((v) => {
+        if (!v) {
+          failedAt = Date.now();
+          return null;
+        }
+        mem = { usd: v, at: Date.now() };
+        q(
+          `insert into app_meta (key, value) values ('btc_usd', $1) on conflict (key) do update set value = excluded.value`,
+          [JSON.stringify(mem)]
+        ).catch(() => {});
+        return mem;
+      })
+      .finally(() => {
+        inflight = null;
+      });
+  }
+  return inflight;
 }
 
 async function cached() {
@@ -50,20 +78,25 @@ async function cached() {
 /**
  * Current BTC/USD rate as { usd, at }, refreshed at most once a minute per server instance.
  * If every source fails, a stored rate up to maxStaleMs old is used; otherwise null.
+ * With waitMs, a usable cached rate is returned if the refresh takes longer than that (the refresh
+ * still finishes in the background). Payments wait for the refresh; the app's state does not.
  */
-export async function btcUsd({ maxStaleMs = 15 * 60e3 } = {}) {
+export async function btcUsd({ maxStaleMs = 15 * 60e3, waitMs = 0 } = {}) {
   if (mem && Date.now() - mem.at < FRESH_MS) return mem;
-  const v = await fetchRate();
-  if (v) {
-    mem = { usd: v, at: Date.now() };
-    q(
-      `insert into app_meta (key, value) values ('btc_usd', $1) on conflict (key) do update set value = excluded.value`,
-      [JSON.stringify(mem)]
-    ).catch(() => {});
-    return mem;
+  const usable = (v) => !!v && Date.now() - v.at < maxStaleMs;
+  const pending = refresh();
+  if (waitMs > 0) {
+    const c = await cached();
+    if (usable(c)) {
+      background(pending, 'btc price');
+      const v = await Promise.race([pending, new Promise((r) => setTimeout(r, waitMs, null))]);
+      return v || c;
+    }
   }
+  const v = await pending;
+  if (v) return v;
   const c = await cached();
-  if (c && Date.now() - c.at < maxStaleMs) return c;
+  if (usable(c)) return c;
   console.error('[btc] no BTC/USD rate available');
   return null;
 }

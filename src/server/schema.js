@@ -239,10 +239,51 @@ update wallet_tx set amount_sats = amount_sats * 10;
 alter table wallet_tx add constraint wallet_tx_amount_sats_check check (amount_sats > 0);
 `;
 
+// V4: subscriptions. Premium posts become a monthly subscription to each creator, and the Available toggle
+// needs a paid premium account (see src/server/subscriptions.js). Premium charges repeat, so only paid
+// messaging stays one-per-pair. Existing one-time premium unlocks become a month of access that doesn't renew.
+const V4 = `
+create table if not exists subscriptions (
+  id text primary key,
+  user_id text not null references users(id) on delete cascade,
+  kind text not null check (kind in ('plan','premium')),
+  creator_id text references users(id) on delete cascade,
+  period text not null check (period in ('week','month')),
+  price_sats bigint not null check (price_sats > 0),
+  usd_cents int,
+  auto_renew boolean not null default true,
+  current_period_end timestamptz not null,
+  ended_reason text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  check ((kind = 'plan') = (creator_id is null))
+);
+create unique index if not exists subscriptions_one_idx on subscriptions (user_id, kind, coalesce(creator_id, ''));
+create index if not exists subscriptions_due_idx on subscriptions (current_period_end) where auto_renew;
+create index if not exists subscriptions_creator_idx on subscriptions (creator_id, current_period_end) where creator_id is not null;
+
+alter table purchases add column if not exists renewal boolean not null default false;
+drop index if exists purchases_once_idx;
+create unique index if not exists purchases_msg_once_idx on purchases (buyer_id, seller_id) where kind = 'msg';
+
+alter table wallet_tx drop constraint if exists wallet_tx_kind_check;
+alter table wallet_tx add constraint wallet_tx_kind_check check (kind in ('topup','payout','plan'));
+alter table wallet_tx add column if not exists note text not null default '';
+alter table wallet_tx add column if not exists usd_cents int;
+
+insert into subscriptions (id, user_id, kind, creator_id, period, price_sats, auto_renew, current_period_end, ended_reason)
+select 'sub_' || md5(buyer_id || ':' || seller_id), buyer_id, 'premium', seller_id, 'month', max(amount_sats), false,
+       now() + interval '1 month', 'converted'
+  from purchases where kind = 'premium' and buyer_id is not null and seller_id is not null
+ group by buyer_id, seller_id
+on conflict do nothing;
+`;
+
 const MIGRATIONS = [
   { v: 1, sql: V1, seed: seedSamples },
   { v: 2, sql: V2 },
   { v: 3, sql: V3 },
+  { v: 4, sql: V4 },
 ];
 const LATEST = MIGRATIONS[MIGRATIONS.length - 1].v;
 

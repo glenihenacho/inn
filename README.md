@@ -1,10 +1,10 @@
 # Collect
 
-Full-screen profiles, one person at a time. Collectors browse, collect (free), like, unlock premium posts, pay to message and request custom photos or videos. People who want to be collected post photos and videos, switch on Available, deliver requests and see earnings.
+Full-screen profiles, one person at a time. Collectors browse, collect (free), like, subscribe to premium posts (monthly), pay to message and request custom photos or videos. People who want to be collected post photos and videos, switch on Available (needs the premium account: $125/week or $395/month, paid in BTC at the live rate), deliver requests and see earnings.
 
 **Currency is bitcoin.** Every amount is stored as whole satoshis (1 BTC = 100,000,000 sats) and shown in BTC (e.g. ₿0.0001). Limits live in `src/server/money.js`.
 
-**Payments are demo-only.** Wallet top-ups, unlocks, earnings and payouts are simulated; no bitcoin moves.
+**Payments are demo-only.** Wallet top-ups, subscriptions, earnings and payouts are simulated; no bitcoin moves. Subscriptions renew automatically from the wallet (`src/server/subscriptions.js`).
 
 ## Stack
 

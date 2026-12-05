@@ -156,7 +156,7 @@ async function signup(page, role, name, email) {
       await A.locator('#f-cus').fill('0.00016');
       await A.locator('#f-prem').fill('0.0000001');
       await A.locator('#ssave').click();
-      await A.locator('#serr', { hasText: 'Set a premium price from ₿0.00001 to ₿0.005.' }).waitFor();
+      await A.locator('#serr', { hasText: 'Set a premium subscription price from ₿0.00001 to ₿0.005.' }).waitFor();
       await A.locator('#f-prem').fill('0.0001');
       await shot(A, '02-setup');
       await A.locator('#ssave').click();
@@ -165,10 +165,39 @@ async function signup(page, role, name, email) {
       await shot(A, '03-creator-me');
     });
 
-    await step('creator switches Available on', async () => {
+    await step('Available needs the premium account; creator subscribes weekly', async () => {
+      await A.locator('.avrow', { hasText: 'Part of the premium account, from $125 a week' }).waitFor();
       await A.locator('[data-act="avail"]').click();
+      await A.locator('.sheet h3', { hasText: 'Premium account' }).waitFor();
+      // The mock price feed says $100,000 per BTC: $395 = ₿0.00395, $125 = ₿0.00125.
+      await A.locator('.sheet p', { hasText: '≈ ₿0.00395 at $100,000 per BTC' }).waitFor();
+      await A.locator('.sheet .price', { hasText: 'save 27%' }).waitFor();
+      await A.locator('.sheet [data-act="pper"][data-v="week"]').click();
+      await A.locator('.sheet p', { hasText: '≈ ₿0.00125 at $100,000 per BTC' }).waitFor();
+      await A.locator('.sheet [data-act="psub"][disabled]').waitFor();
+      await A.locator('.sheet [data-act="topup"][data-v="125000"]').click();
+      await toast(A, /Added ₿0\.00125(?!\d)/);
+      await shot(A, '03b-plan');
+      await A.locator('.sheet [data-act="psub"]:not([disabled])', { hasText: 'Subscribe for ₿0.00125' }).click();
+      await toast(A, /Premium account is active/);
       await A.locator('[data-act="avail"][aria-checked="true"]').waitFor();
       await A.locator('.avrow', { hasText: 'Showing in Available' }).waitFor();
+      await A.locator('[data-act="plan"]', { hasText: 'Renews' }).waitFor();
+    });
+
+    await step('creator manages the premium account', async () => {
+      await A.locator('.rowb[data-act="plan"]').click();
+      await A.locator('.sheet .rcpt', { hasText: 'Weekly, $125 per week' }).waitFor();
+      await A.locator('.sheet [data-act="pper"][data-v="month"]').click();
+      await A.locator('.sheet [data-act="psub"]', { hasText: 'Switch to monthly billing' }).click();
+      await toast(A, /billed monthly/);
+      await A.locator('.sheet .rcpt', { hasText: 'Monthly, $395 per month' }).waitFor();
+      await A.locator('.sheet [data-act="subrenew"][data-on="0"]').click();
+      await toast(A, /Renewal canceled/);
+      await A.locator('.sheet [data-act="subrenew"][data-on="1"]').click();
+      await toast(A, /Renewal is back on/);
+      await A.locator('.sheet [data-act="close"]').last().click();
+      await A.locator('[data-act="avail"][aria-checked="true"]').waitFor();
     });
 
     await step('creator adds a premium post with caption', async () => {
@@ -230,17 +259,19 @@ async function signup(page, role, name, email) {
 
     await step('collector tops up and unlocks premium', async () => {
       await B.locator('.pw [data-act="buy"][data-k="premium"]').click();
-      await B.locator('.sheet h3', { hasText: 'Unlock premium' }).waitFor();
+      await B.locator('.sheet h3', { hasText: 'Subscribe to premium' }).waitFor();
+      await B.locator('.sheet .price', { hasText: 'per month' }).waitFor();
       await B.locator('.sheet [data-act="pay"][disabled]').waitFor();
       await B.locator('.sheet [data-act="topup"][data-v="25000"]').click();
       await toast(B, /Added ₿0\.00025(?!\d)/);
       await B.locator('.sheet [data-act="pay"]:not([disabled])').click();
-      await B.locator('.sheet h3', { hasText: 'Premium unlocked' }).waitFor();
+      await B.locator('.sheet h3', { hasText: 'You’re subscribed' }).waitFor();
       await B.locator('.sheet .rcpt', { hasText: /₿0\.0001(?!\d)/ }).waitFor();
       await shot(B, '06-unlocked');
       await B.locator('.sheet [data-act="profile"][data-tab="Premium"]').click();
       await B.locator('.g3 .tile[data-sc="premium"]').first().waitFor();
       if ((await B.locator('.g3 .tile[data-sc="premium"]').count()) !== 3) throw new Error('premium tiles not visible');
+      await B.locator(`[data-act="subman"][data-pid="${aId}"]`, { hasText: 'Renews' }).waitFor();
     });
 
     await step('viewer opens premium media and steps through', async () => {
@@ -283,7 +314,7 @@ async function signup(page, role, name, email) {
       await tab(A, 'alerts');
       await A.locator('.li', { hasText: 'collected you' }).waitFor();
       await A.locator('.li', { hasText: 'liked your profile' }).waitFor();
-      await A.locator('.li', { hasText: 'unlocked your premium posts' }).waitFor();
+      await A.locator('.li', { hasText: 'subscribed to your premium posts' }).waitFor();
       await A.locator('.li', { hasText: 'requested a custom photo' }).waitFor();
       await shot(A, '08-alerts');
     });
@@ -339,6 +370,21 @@ async function signup(page, role, name, email) {
       await B.locator('.li', { hasText: `Custom photo from ${aName}` }).waitFor();
       await B.locator('.card .big', { hasText: /₿0\.0003(?!\d)/ }).waitFor();
       await shot(B, '10-collector-me');
+    });
+
+    await step('collector manages the premium subscription from the wallet', async () => {
+      await B.locator('.rowb[data-act="go"][data-v="wallet"]').click();
+      await B.locator('.sec-t', { hasText: 'Subscriptions' }).waitFor();
+      await B.locator(`.li[data-act="subman"][data-pid="${aId}"]`, { hasText: 'Renews' }).click();
+      await B.locator('.sheet h3', { hasText: `${aName}’s premium` }).waitFor();
+      await B.locator('.sheet [data-act="subrenew"][data-on="0"]').click();
+      await toast(B, /Renewal canceled/);
+      await B.locator(`.li[data-act="subman"][data-pid="${aId}"]`, { hasText: 'Ends' }).waitFor();
+      await B.locator('.sheet [data-act="subrenew"][data-on="1"]').click();
+      await toast(B, /Renewal is back on/);
+      await shot(B, '10b-subscription');
+      await B.locator('.sheet [data-act="close"]').last().click();
+      await B.locator(`.li[data-act="subman"][data-pid="${aId}"]`, { hasText: 'Renews' }).waitFor();
     });
 
     await step('collector reports the creator', async () => {

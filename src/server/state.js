@@ -1,7 +1,8 @@
 import { q } from './db.js';
 import { isAdmin } from './auth.js';
 import { BLOB_ACCESS, mediaUrls, storageConfigured } from './storage.js';
-import { FEE } from './money.js';
+import { FEE, PLANS } from './money.js';
+import { renewDue } from './subscriptions.js';
 const FEED_LIMIT = 200;
 const THREAD_KEEP = 200;
 
@@ -28,6 +29,12 @@ function lockedOut(row) {
 /** Everything the signed-in user's app needs, filtered to what they may see. */
 export async function buildState(sessionUser) {
   const uid = sessionUser.id;
+  // Settle this person's due renewals first (as subscriber or creator), so access and balances are current.
+  try {
+    await renewDue({ userId: uid });
+  } catch (e) {
+    console.error('[subs] renewals before state failed', e && e.message);
+  }
   // The timestamp is taken before any reads, so a newer state always includes every earlier commit.
   const head = await q(
     `select (extract(epoch from clock_timestamp()) * 1000)::bigint as ts,
@@ -39,22 +46,32 @@ export async function buildState(sessionUser) {
   const user = head.rows[0];
   const ts = user.ts;
 
-  const [blocksR, myColR, colMeR, myLikesR, likesMeR, buysR, salesR, msgsR, readsR, walletR, delivR] = await Promise.all([
+  const [blocksR, myColR, colMeR, myLikesR, likesMeR, buysR, salesR, msgsR, readsR, walletR, delivR, subsR, subscribersR] = await Promise.all([
     q('select blocker_id, blocked_id from blocks where blocker_id = $1 or blocked_id = $1', [uid]),
     q('select profile_id, created_at from collects where collector_id = $1', [uid]),
     q('select collector_id, created_at from collects where profile_id = $1', [uid]),
     q('select profile_id, created_at from likes where liker_id = $1', [uid]),
     q('select liker_id, created_at from likes where profile_id = $1', [uid]),
-    q('select id, seller_id, kind, amount_sats, note, media_type, created_at from purchases where buyer_id = $1 order by created_at', [uid]),
-    q('select id, buyer_id, kind, amount_sats, note, media_type, created_at from purchases where seller_id = $1 order by created_at', [uid]),
+    q('select id, seller_id, kind, amount_sats, note, media_type, renewal, created_at from purchases where buyer_id = $1 order by created_at', [uid]),
+    q('select id, buyer_id, kind, amount_sats, note, media_type, renewal, created_at from purchases where seller_id = $1 order by created_at', [uid]),
     q(
       `select id, sender_id, recipient_id, body, created_at from messages
         where sender_id = $1 or recipient_id = $1 order by id desc limit 4000`,
       [uid]
     ),
     q('select other_id, read_at from thread_reads where user_id = $1', [uid]),
-    q('select kind, amount_sats, created_at from wallet_tx where user_id = $1 order by created_at desc limit 400', [uid]),
+    q('select kind, amount_sats, note, usd_cents, created_at from wallet_tx where user_id = $1 order by created_at desc limit 400', [uid]),
     q('select purchase_id, seller_id, buyer_id, note, created_at from deliveries where buyer_id = $1 or seller_id = $1', [uid]),
+    q(
+      `select kind, creator_id, period, price_sats, usd_cents, auto_renew, current_period_end, ended_reason, created_at,
+              current_period_end > now() as active
+         from subscriptions where user_id = $1 order by created_at`,
+      [uid]
+    ),
+    q(
+      `select count(*)::int as n from subscriptions where creator_id = $1 and kind = 'premium' and current_period_end > now()`,
+      [uid]
+    ),
   ]);
 
   const iBlocked = new Set();
@@ -84,7 +101,8 @@ export async function buildState(sessionUser) {
 
   const profR = await q(
     `select p.user_id, p.name, p.age, p.city, p.bio, p.interests, p.premium_price, p.msg_price, p.custom_on, p.custom_price,
-            p.available_since, p.available_until, p.pos_x, p.pos_y, p.hidden_at, p.created_at, p.updated_at, u.is_sample
+            p.available_since, p.available_until, p.pos_x, p.pos_y, p.hidden_at, p.created_at, p.updated_at, u.is_sample,
+            exists(select 1 from subscriptions s where s.user_id = p.user_id and s.kind = 'plan' and s.current_period_end > now()) as plan_active
        from profiles p join users u on u.id = p.user_id
       where u.banned_at is null
         and (p.user_id = $1 or p.hidden_at is null)
@@ -118,7 +136,8 @@ export async function buildState(sessionUser) {
       : { rows: [] },
   ]);
 
-  const unlockedPremium = new Set(buysR.rows.filter((b) => b.kind === 'premium' && b.seller_id).map((b) => b.seller_id));
+  // Premium posts are visible while the viewer's subscription to that creator is paid up.
+  const unlockedPremium = new Set(subsR.rows.filter((x) => x.kind === 'premium' && x.active).map((x) => x.creator_id));
   const canSee = (row) => row.tier !== 'premium' || row.owner_id === uid || unlockedPremium.has(row.owner_id);
   const toSign = mediaR.rows.filter(canSee).concat(dmediaR.rows);
   const urls = await mediaUrls(toSign);
@@ -143,9 +162,10 @@ export async function buildState(sessionUser) {
     customOn: p.custom_on,
     customPrice: p.custom_price,
     media: mediaBy.get(p.user_id) || [],
-    available: !!p.available_until && ms(p.available_until) > Date.now(),
+    // Available needs a paid-up premium account (sample profiles are exempt).
+    available: (p.is_sample || p.plan_active) && !!p.available_until && ms(p.available_until) > Date.now(),
     availableSince: ms(p.available_since),
-    availableUntil: ms(p.available_until),
+    availableUntil: p.is_sample || p.plan_active ? ms(p.available_until) : 0,
     sample: !!p.is_sample,
     pos: { x: Number(p.pos_x), y: Number(p.pos_y) },
     createdAt: ms(p.created_at),
@@ -176,6 +196,7 @@ export async function buildState(sessionUser) {
     amount: sats(b.amount_sats),
     note: b.note || '',
     mt: b.media_type,
+    renewal: !!b.renewal,
   }));
   const sales = salesR.rows.map((s) => ({
     id: s.id,
@@ -185,6 +206,7 @@ export async function buildState(sessionUser) {
     amount: sats(s.amount_sats),
     note: s.note || '',
     mt: s.media_type,
+    renewal: !!s.renewal,
   }));
 
   const pair = (rows, key) => rows.filter((r) => visible(r[key])).map((r) => [r[key], ms(r.created_at)]);
@@ -218,11 +240,28 @@ export async function buildState(sessionUser) {
 
   const topups = [];
   const payouts = [];
+  const plans = [];
   for (const w of walletR.rows) {
     const item = { at: ms(w.created_at), amount: sats(w.amount_sats) };
     if (w.kind === 'topup') topups.push(item);
-    else payouts.push(item);
+    else if (w.kind === 'payout') payouts.push(item);
+    else plans.push({ ...item, period: w.note, usd: (Number(w.usd_cents) || 0) / 100 });
   }
+
+  const subs = subsR.rows
+    .filter((x) => x.kind === 'plan' || visible(x.creator_id))
+    .map((x) => ({
+      kind: x.kind,
+      pid: x.creator_id || null,
+      period: x.period,
+      price: sats(x.price_sats),
+      usd: x.usd_cents == null ? null : Number(x.usd_cents) / 100,
+      active: !!x.active,
+      autoRenew: !!x.auto_renew,
+      end: ms(x.current_period_end),
+      reason: x.ended_reason || null,
+      since: ms(x.created_at),
+    }));
 
   return {
     ts,
@@ -234,7 +273,9 @@ export async function buildState(sessionUser) {
       createdAt: ms(user.created_at),
     },
     prefs: { role: user.role || null, seenAlertsAt: ms(user.seen_alerts_at), readAt },
-    wallet: { balance: sats(user.balance_sats), topups: topups.reverse(), payouts: payouts.reverse() },
+    wallet: { balance: sats(user.balance_sats), topups: topups.reverse(), payouts: payouts.reverse(), plans: plans.reverse() },
+    subs,
+    subscribers: subscribersR.rows[0] ? subscribersR.rows[0].n : 0,
     profiles,
     myCollects: myColR.rows.filter((r) => visible(r.profile_id)).map((r) => [r.profile_id, ms(r.created_at)]),
     collectors,
@@ -247,6 +288,12 @@ export async function buildState(sessionUser) {
     threads,
     names,
     blocked: [...iBlocked],
-    config: { storage: storageConfigured(), blobAccess: BLOB_ACCESS, fee: FEE, currency: 'BTC' },
+    config: {
+      storage: storageConfigured(),
+      blobAccess: BLOB_ACCESS,
+      fee: FEE,
+      currency: 'BTC',
+      plans: Object.fromEntries(Object.entries(PLANS).map(([k, v]) => [k, { usd: v.usdCents / 100 }])),
+    },
   };
 }

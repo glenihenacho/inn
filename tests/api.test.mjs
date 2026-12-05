@@ -1,6 +1,9 @@
 // API-level tests against a running server (BASE) backed by Postgres and the mock Blob API.
-// Run: BASE=http://127.0.0.1:3100 VERCEL_BLOB_API_URL=http://127.0.0.1:4555/api/blob node tests/api.test.mjs
+// Run: BASE=http://127.0.0.1:3100 VERCEL_BLOB_API_URL=http://127.0.0.1:4555/api/blob DATABASE_URL=postgres://… node tests/api.test.mjs
+// The server must use the mock price feed (BTC_USD_URL=http://127.0.0.1:4555/btc-usd, BTC_USD_CACHE_MS=1).
+// DATABASE_URL lets the subscription tests move a period's end into the past instead of waiting a week.
 import { uploadPresigned } from '@vercel/blob/client';
+import pg from 'pg';
 
 const BASE = process.env.BASE || 'http://127.0.0.1:3100';
 const MOCK = process.env.MOCK || 'http://127.0.0.1:4555';
@@ -75,6 +78,11 @@ async function signin(c, email, extra = {}) {
   if (r.status === 200 && r.data.signupRequired) r = await c.post('auth/verify', { email, code, adult: true, terms: true, ...extra });
   return r;
 }
+const db = process.env.DATABASE_URL ? new pg.Pool({ connectionString: process.env.DATABASE_URL }) : null;
+const expire = (uid, kind) =>
+  db.query(`update subscriptions set current_period_end = now() - interval '1 minute' where user_id = $1 and kind = $2`, [uid, kind]);
+const setRate = (usd) => fetch(`${MOCK}/__rate?usd=${usd}`);
+const subOf = (st, kind, pid) => st && st.subs && st.subs.find((x) => x.kind === kind && (kind === 'plan' || x.pid === pid));
 const rnd = () => Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2) + 'abcdefgh';
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082', 'hex');
 
@@ -298,11 +306,108 @@ async function main() {
   r = await A.post('wallet/payout', {});
   check('no double payout', r.status === 400, r);
 
-  // --- posts, availability, media delete
+  // --- premium posts are a monthly subscription
+  if (!db) throw new Error('DATABASE_URL is needed for the subscription tests');
+  r = await B.get('state');
+  let bBal = r.data.wallet.balance;
+  let bSub = subOf(r.data, 'premium', aId);
+  check('premium is a monthly subscription', bSub && bSub.active && bSub.autoRenew && bSub.period === 'month' && bSub.price === 12345 && bSub.end > Date.now() + 27 * 864e5, bSub);
+  r = await A.get('state');
+  check('creator sees 1 subscriber', r.data.subscribers === 1, r.data.subscribers);
+  r = await B.post('subscriptions/renewal', { kind: 'premium', pid: aId, on: false });
+  bSub = r.data && subOf(r.data.state, 'premium', aId);
+  check('cancel renewal keeps access to the end', r.status === 200 && bSub.autoRenew === false && bSub.active && r.data.state.profiles.find((p) => p.id === aId).media.some((m) => m.tier === 'premium' && !m.locked), r.data);
+  r = await B.post('purchases', { pid: aId, kind: 'premium', price: 12345 });
+  bSub = r.data && subOf(r.data.state, 'premium', aId);
+  check('subscribing while canceled resumes without a charge', r.status === 200 && r.data.already === true && bSub.autoRenew === true && r.data.state.wallet.balance === bBal, r.data);
+  await expire(bId, 'premium');
+  r = await B.get('state');
+  bSub = subOf(r.data, 'premium', aId);
+  check('premium renews from the wallet when the period ends', bSub.active && bSub.end > Date.now() + 27 * 864e5 && r.data.wallet.balance === bBal - 12345 && r.data.buys.filter((b) => b.kind === 'premium').length === 2 && r.data.buys.some((b) => b.kind === 'premium' && b.renewal), { bSub, bal: r.data.wallet.balance, bBal });
+  bBal -= 12345;
+  await expire(bId, 'premium');
+  r = await A.get('state');
+  check('renewal also settles when the creator loads', r.data.sales.filter((x) => x.kind === 'premium').length === 3 && r.data.sales.filter((x) => x.renewal).length === 2, r.data.sales);
+  bBal -= 12345;
+  aProf = r.data.profiles.find((p) => p.id === aId);
+  r = await A.put('profile', { ...prof, premiumPrice: 13000, media: aProf.media.map((m) => ({ id: m.id, tier: m.tier })) });
+  check('creator raises the premium price', r.status === 200, r);
+  await expire(bId, 'premium');
+  r = await B.get('state');
+  bSub = subOf(r.data, 'premium', aId);
+  bView = r.data.profiles.find((p) => p.id === aId);
+  check('a price rise ends the subscription instead of charging', !bSub.active && bSub.reason === 'price_up' && r.data.wallet.balance === bBal && bView.media.filter((m) => m.tier === 'premium').every((m) => m.locked), { bSub, bal: r.data.wallet.balance, bBal });
+  r = await B.post('purchases', { pid: aId, kind: 'premium', price: 13000 });
+  check('resubscribe at the new price', r.status === 200 && r.data.already === false && r.data.state.wallet.balance === bBal - 13000 && subOf(r.data.state, 'premium', aId).active, r.data);
+  await db.query('update users set balance_sats = 5 where id = $1', [bId]);
+  await expire(bId, 'premium');
+  r = await B.get('state');
+  bSub = subOf(r.data, 'premium', aId);
+  check('a short wallet ends the subscription', !bSub.active && bSub.reason === 'insufficient_funds' && r.data.wallet.balance === 5, bSub);
+  r = await B.post('subscriptions/renewal', { kind: 'premium', pid: aId, on: true });
+  check('an ended subscription cannot be resumed', r.status === 404, r);
+  r = await B.post('wallet/topup', { amount: 500000 });
+  check('top-up any whole-sat amount', r.status === 200 && r.data.state.wallet.balance === 500005, r.data && r.data.state && r.data.state.wallet);
+
+  // --- premium account: needed for Available, priced in USD, paid in BTC at the live rate
+  const Q = new Client('Q');
+  await setRate(100000);
+  r = await A.post('availability', { on: true });
+  check('Available needs the premium account', r.status === 402 && r.data.error.code === 'plan_required', r);
+  r = await Q.get('plan/quote');
+  const quote = r.data && r.data.quote;
+  check('plan quote at the live rate', r.status === 200 && quote.btcUsd === 100000 && quote.week.usd === 125 && quote.week.sats === 125000 && quote.month.usd === 395 && quote.month.sats === 395000, r.data);
+  r = await A.post('plan', { period: 'week', price: 125000 });
+  check('plan needs funds', r.status === 402, r);
+  r = await A.post('wallet/topup', { amount: 200000 });
+  const aBal = r.data.state.wallet.balance;
+  r = await A.post('plan', { period: 'week', price: 100000 });
+  check('a stale plan quote is refused', r.status === 409 && r.data.error.code === 'price_changed', r);
+  await setRate(125000);
+  r = await A.post('plan', { period: 'week', price: 125000 });
+  check('the quote is checked against the live rate', r.status === 409, r);
+  r = await A.post('plan', { period: 'week', price: 100500 });
+  let aPlan = r.data && subOf(r.data.state, 'plan');
+  check('weekly premium account charged at the live rate (within 2%)', r.status === 200 && r.data.charged === true && aPlan.active && aPlan.period === 'week' && aPlan.usd === 125 && aPlan.end > Date.now() + 6.9 * 864e5 && aPlan.end < Date.now() + 7.1 * 864e5 && r.data.state.wallet.balance === aBal - 100500 && r.data.state.wallet.plans.length === 1 && r.data.state.wallet.plans[0].usd === 125, r.data && { aPlan, w: r.data.state && r.data.state.wallet });
+  r = await A.post('availability', { on: true });
+  check('Available on with the premium account', r.status === 200 && r.data.state.profiles.find((p) => p.id === aId).available === true, r);
+  r = await B.get('state');
+  check('collector sees them available', r.data.profiles.find((p) => p.id === aId).available === true, r.status);
+  r = await A.post('plan', { period: 'month' });
+  aPlan = r.data && subOf(r.data.state, 'plan');
+  check('switching to monthly costs nothing now', r.status === 200 && r.data.charged === false && aPlan.period === 'month' && r.data.state.wallet.balance === aBal - 100500, r.data);
+  r = await A.post('subscriptions/renewal', { kind: 'plan', on: false });
+  check('cancel plan renewal keeps Available until the end', r.status === 200 && subOf(r.data.state, 'plan').autoRenew === false && r.data.state.profiles.find((p) => p.id === aId).available === true, r.data);
+  r = await A.post('subscriptions/renewal', { kind: 'plan', on: true });
+  check('resume plan renewal', r.status === 200 && subOf(r.data.state, 'plan').autoRenew === true, r.data);
+  await expire(aId, 'plan'); // $395 at $125,000/BTC = 316,000 sats, more than the wallet holds
+  r = await A.get('state');
+  aPlan = subOf(r.data, 'plan');
+  check('a short wallet ends the plan and switches Available off', !aPlan.active && aPlan.reason === 'insufficient_funds' && r.data.profiles.find((p) => p.id === aId).available === false && r.data.wallet.balance === aBal - 100500, { aPlan, bal: r.data.wallet.balance });
+  r = await B.get('state');
+  check('collector no longer sees them available', r.data.profiles.find((p) => p.id === aId).available === false, r.status);
+  r = await A.post('availability', { on: true });
+  check('Available refused once the plan ends', r.status === 402, r);
+  r = await A.post('wallet/topup', { amount: 900000 });
+  const aBal2 = r.data.state.wallet.balance;
+  await setRate(100000);
+  r = await A.post('plan', { period: 'month', price: 395000 });
+  check('monthly premium account', r.status === 200 && r.data.charged === true && r.data.state.wallet.balance === aBal2 - 395000 && subOf(r.data.state, 'plan').end > Date.now() + 27 * 864e5, r.data);
+  await setRate(200000); // $395 = 197,500 sats
+  await expire(aId, 'plan');
+  r = await A.get('state');
+  aPlan = subOf(r.data, 'plan');
+  check('renewal is charged at the rate of the day', aPlan.active && aPlan.period === 'month' && r.data.wallet.plans[r.data.wallet.plans.length - 1].amount === 197500 && r.data.wallet.balance === aBal2 - 395000 - 197500, { aPlan, w: r.data.wallet });
+  await fetch(`${MOCK}/__rate?fail=1`);
+  r = await Q.get('plan/quote');
+  check('quote falls back to the last good rate when the feed is down', r.status === 200 && r.data.quote.btcUsd === 200000, r.data);
+  await setRate(100000);
   r = await A.post('availability', { on: true });
   check('availability on', r.status === 200 && r.data.state.profiles.find((p) => p.id === aId).available === true, r.status);
   r = await A.post('availability', { on: false });
   check('availability off', r.status === 200 && r.data.state.profiles.find((p) => p.id === aId).available === false, r.status);
+
+  // --- posts, media delete
   r = await A.post('posts', { items: [{ art: 11 }, { art: 12 }], tier: 'premium', cap: 'New ones' });
   check('A posts 2 premium art', r.status === 200 && r.data.state.profiles.find((p) => p.id === aId).media.length === 5, r.status);
   r = await A.post('posts', { items: Array.from({ length: 8 }, (_, i) => ({ art: 100 + i })), tier: 'public' });
@@ -405,6 +510,7 @@ async function main() {
   r = await A.get('state');
   check('deleted account signed out', r.status === 401, r);
 
+  if (db) await db.end();
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length) {
     console.log(failures.map((f) => ' - ' + f).join('\n'));

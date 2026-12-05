@@ -13,6 +13,7 @@ const KEYS = [
   'vercel-blob-if-match', 'vercel-blob-maximum-size-in-bytes', 'vercel-blob-ttl-days', 'vercel-blob-valid-until',
 ];
 const emails = [];
+const price = { usd: 100000, fail: false };
 const blobs = new Map(); // pathname -> { body, contentType, uploadedAt, etag }
 const SECRET = 'mock-store-signing-secret';
 // Like the real service: the per-token signing key is derived from the store secret, so no state is kept.
@@ -116,9 +117,21 @@ const server = http.createServer(async (req, res) => {
       const to = url.searchParams.get('to');
       return send(res, 200, emails.filter((e) => !to || e.to.includes(to)));
     }
+    // BTC/USD price feed in the Coinbase format. /__rate?usd=N sets the rate; /__rate?fail=1 makes the feed fail.
+    if (url.pathname === '/btc-usd') {
+      if (price.fail) return fail(res, 503, 'unavailable', 'price feed down');
+      return send(res, 200, { data: { amount: String(price.usd), base: 'BTC', currency: 'USD' } });
+    }
+    if (url.pathname === '/__rate') {
+      if (url.searchParams.has('usd')) price.usd = Number(url.searchParams.get('usd'));
+      price.fail = url.searchParams.get('fail') === '1';
+      return send(res, 200, price);
+    }
     if (url.pathname === '/__reset') {
       blobs.clear();
       emails.length = 0;
+      price.usd = 100000;
+      price.fail = false;
       return send(res, 200, { ok: true });
     }
     if (url.pathname === '/api/blob/signed-token' && req.method === 'POST') {

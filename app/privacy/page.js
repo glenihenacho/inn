@@ -9,7 +9,7 @@ export default function Privacy() {
           <a href="/terms" style={{ fontSize: 15, fontWeight: 600 }}>Terms</a>
         </div>
         <h1>Privacy Policy</h1>
-        <p className="upd">Last updated December 4, 2026</p>
+        <p className="upd">Last updated December 5, 2026</p>
         <p>This explains what Collect stores about you, who can see it, and how to delete it.</p>
 
         <h2>What we store</h2>
@@ -23,7 +23,7 @@ export default function Privacy() {
         <h2>Who can see what</h2>
         <ul>
           <li>Your profile and public posts are visible to signed-in members.</li>
-          <li>Premium posts are visible only to members who unlock them.</li>
+          <li>Premium posts are visible only to members who subscribe to them.</li>
           <li>Custom deliveries are visible only to you and the person who requested them.</li>
           <li>Messages are visible only to the two people in the conversation.</li>
           <li>Your name is shown to people you collect, like, message or buy from.</li>

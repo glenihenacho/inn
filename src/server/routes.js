@@ -16,7 +16,8 @@ import { rateLimit } from './ratelimit.js';
 import { handleUploadRequest, uploadRule, inspectUpload, deleteBlobs, mediaUrls, storageConfigured, BLOB_ACCESS } from './storage.js';
 import { buildState } from './state.js';
 import { text, oneLine, int, bool, id, oneOf, normEmail } from './validate.js';
-import { PRICE_MIN, PRICE_MAX, CUSTOM_MAX, CUSTOM_DEFAULT, TOPUPS, WALLET_CAP, btc } from './money.js';
+import { PRICE_MIN, PRICE_MAX, CUSTOM_MAX, CUSTOM_DEFAULT, TOPUP_MIN, WALLET_CAP, btc } from './money.js';
+import { planQuote, subscribePlan, subscribePremium, setAutoRenew, hasActivePlan, sweepRenewals } from './subscriptions.js';
 
 const MAX_MEDIA = 12;
 const MAX_DELIVERY = 6;
@@ -376,6 +377,9 @@ route('POST', 'media/delete', async (req, _p, body) => {
 route('POST', 'availability', async (req, _p, body) => {
   const { user } = await requireUser(req);
   const on = bool(body.on);
+  if (on && !(await hasActivePlan(user.id))) {
+    throw new HttpError(402, 'plan_required', 'Available is part of the premium account. Subscribe to switch it on.');
+  }
   const r = await q(
     on
       ? `update profiles set available_since = now(), available_until = now() + make_interval(secs => $2::double precision), updated_at = now() where user_id = $1 returning user_id`
@@ -464,7 +468,7 @@ route('POST', 'wallet/topup', async (req, _p, body) => {
   const { user } = await requireUser(req);
   await rateLimit(`topup:${user.id}`, 40, 3600);
   const amount = Number(body.amount);
-  if (!TOPUPS.includes(amount)) throw bad(`Choose ${TOPUPS.map(btc).join(', ')}.`);
+  if (!Number.isInteger(amount) || amount < TOPUP_MIN || amount > WALLET_CAP) throw bad(`Add from ${btc(TOPUP_MIN)} to ${btc(WALLET_CAP)}.`);
   await tx(async (c) => {
     const r = await c.query(
       `update users set balance_sats = balance_sats + $2 where id = $1 and balance_sats + $2 <= $3 returning balance_sats`,
@@ -499,6 +503,7 @@ route('POST', 'purchases', async (req, _p, body) => {
     throw new HttpError(409, 'price_changed', `The price is now ${btc(price)}. Check it and try again.`, { state: await buildState(user) });
   }
   const result = await tx(async (c) => {
+    if (kind === 'premium') return subscribePremium(c, user.id, body.pid, price);
     const pid = newId('p_');
     const ins = await c.query(
       `insert into purchases (id, buyer_id, seller_id, kind, amount_sats, note, media_type) values ($1, $2, $3, $4, $5, $6, $7)
@@ -534,6 +539,31 @@ route('POST', 'wallet/payout', async (req) => {
     if (!(avail > 0)) throw bad('There’s nothing to withdraw yet.');
     await c.query(`insert into wallet_tx (id, user_id, kind, amount_sats) values ($1, $2, 'payout', $3)`, [newId('w_'), user.id, avail]);
   });
+  return withState(user);
+});
+
+// Subscriptions ------------------------------------------------------------------------------------
+
+// Public, so the price can be shown before sign-in. Rate-limited per IP.
+route('GET', 'plan/quote', async (req) => {
+  await rateLimit(`quote:${clientIp(req)}`, 120, 3600);
+  return json({ ok: true, quote: await planQuote() });
+});
+
+route('POST', 'plan', async (req, _p, body) => {
+  const { user } = await requireUser(req);
+  await rateLimit(`plan:${user.id}`, 30, 3600);
+  const period = oneOf(body.period, ['week', 'month'], 'Choose weekly or monthly.');
+  const r = await subscribePlan(user, period, body.price);
+  return withState(user, { charged: r.charged });
+});
+
+route('POST', 'subscriptions/renewal', async (req, _p, body) => {
+  const { user } = await requireUser(req);
+  await rateLimit(`renewal:${user.id}`, 60, 3600);
+  const kind = oneOf(body.kind, ['plan', 'premium'], 'Invalid subscription.');
+  const creatorId = kind === 'premium' ? id(body.pid, 'person') : null;
+  await setAutoRenew(user, kind, creatorId, bool(body.on));
   return withState(user);
 });
 
@@ -732,7 +762,10 @@ export async function dispatch(req, ctx) {
     if (!hasDatabase() && !(method === 'GET' && parts.join('/') === 'session')) {
       throw new HttpError(503, 'setup_required', 'The database isn’t connected yet.');
     }
-    if (hasDatabase()) await ensureSchema();
+    if (hasDatabase()) {
+      await ensureSchema();
+      sweepRenewals();
+    }
     return await match.fn(req, args, body);
   } catch (e) {
     return errorResponse(e);

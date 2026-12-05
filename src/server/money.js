@@ -7,7 +7,21 @@ export const CUSTOM_MAX = 1_000_000; // ₿0.01 (custom request price)
 export const CUSTOM_DEFAULT = 25_000; // ₿0.00025
 export const TOPUPS = [10_000, 25_000, 50_000, 100_000]; // ₿0.0001, ₿0.00025, ₿0.0005, ₿0.001
 export const WALLET_CAP = 1_000_000; // ₿0.01 demo-wallet ceiling
+export const TOPUP_MIN = 1_000; // any whole-sat top-up from ₿0.00001 up to the wallet cap
 export const FEE = 0.2;
+
+// Premium account for people who want to be collected: it unlocks the Available toggle.
+// Priced in dollars and charged in bitcoin at the live BTC/USD rate when each period is paid.
+export const PLANS = {
+  week: { usdCents: 12_500, interval: '7 days' },
+  month: { usdCents: 39_500, interval: '1 month' },
+};
+// Premium posts are a monthly subscription to one creator, at the creator's own price in sats.
+export const PREMIUM_INTERVAL = '1 month';
+// A plan quote the app shows may be charged if it is within 2% of the server's current price.
+export const QUOTE_TOLERANCE = 0.02;
+
+export const usdToSats = (usdCents, btcUsd) => Math.round((usdCents / 100 / btcUsd) * SATS_PER_BTC);
 
 /** Seller's share of a sale, in sats. Must match the SQL in the payout route: floor(amount * 80 / 100). */
 export const net = (sats) => Math.floor((sats * 80) / 100);

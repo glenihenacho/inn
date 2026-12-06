@@ -175,6 +175,7 @@ async function signup(page, role, name, email) {
       if (!nb || !nm || nb.x + nb.width < vw - 24 || nb.x < nm.x + nm.width || Math.abs((nb.y + nb.height / 2) - (nm.y + nm.height / 2)) > 30) throw new Error('New post button is not beside the name: ' + JSON.stringify({ nb, nm }));
       if (await A.locator('.btn.wide', { hasText: 'New post' }).count()) throw new Error('old New post button is still shown');
       if (await A.locator('.kv', { hasText: 'Likes' }).count()) throw new Error('likes are still shown on Me');
+      if (await A.locator('.card.earn').count()) throw new Error('the earnings card should be on Home, not Me');
       await shot(A, '03-creator-me');
     });
 
@@ -446,9 +447,76 @@ async function signup(page, role, name, email) {
       await A.locator('.sec-t', { hasText: 'Delivered' }).waitFor();
     });
 
-    await step('creator sees earnings and withdraws (demo)', async () => {
+    await step('creator Home is a dashboard: earnings, collectors and top supporters by time', async () => {
       await A.locator('[data-act="back"]').first().click();
-      await A.locator('[data-act="go"][data-v="earnings"]').first().click();
+      await tab(A, 'home');
+      await A.locator('.hd.dash h1', { hasText: 'Home' }).waitFor();
+      if (await A.locator('.feed').count()) throw new Error('creator Home still shows the feed');
+      // Transaction history at the top left, add at the top right.
+      const hb = await A.locator('.hd.dash [aria-label="Transaction history"]').boundingBox(), ab = await A.locator('.hd.dash [aria-label="New post"]').boundingBox(), vw = A.viewportSize().width;
+      if (!hb || !ab || hb.x > 16 || ab.x + ab.width < vw - 16 || hb.y > 20 || Math.abs(hb.y - ab.y) > 1) throw new Error('header buttons are misplaced ' + JSON.stringify({ hb, ab }));
+      const earn = A.locator('.dsh .card.earn');
+      await earn.filter({ hasText: 'Earned this month' }).filter({ hasText: '$24' }).filter({ hasText: /1\s*collector/ }).waitFor(); // 80% of $10 + $4 + $16
+      // This month is picked by default and matches the card; Ben is the top supporter with everything.
+      await A.locator('.dsh .sc.on[aria-pressed="true"]', { hasText: 'Month' }).waitFor();
+      await A.locator('.sums', { hasText: '$24 from 1 supporter this month' }).waitFor();
+      const ben = A.locator('.li.sup', { hasText: 'Ben Collector' });
+      await ben.filter({ hasText: '3 purchases · Premium, messaging and custom' }).filter({ hasText: '$24' }).filter({ hasText: '100%' }).waitFor();
+      if ((await ben.locator('.rk').innerText()) !== '1') throw new Error('Ben is not ranked first');
+      for (const [k, when] of [['week', 'this week'], ['year', 'this year'], ['all', 'so far']]) {
+        await A.locator(`.dsh .sc[data-v="${k}"]`).click();
+        await A.locator(`.dsh .sc.on[data-v="${k}"]`).waitFor();
+        await A.locator('.sums', { hasText: `$24 from 1 supporter ${when}` }).waitFor();
+      }
+      await shot(A, '09a-dashboard');
+      // A supporter opens the conversation with them.
+      await ben.click();
+      await A.locator('.bub', { hasText: 'Thank you, Ben!' }).waitFor();
+      await A.locator('[data-act="back"]').first().click();
+      await A.locator('.dsh .sc.on[data-v="all"]').waitFor(); // the chosen time is kept
+      // Add opens a new post.
+      await A.locator('.hd.dash [aria-label="New post"]').click();
+      await A.locator('h1', { hasText: 'New post' }).waitFor();
+      await A.locator('[data-act="back"]').first().click();
+      await A.locator('.hd.dash').waitFor();
+      // Me no longer has the earnings card.
+      await tab(A, 'me');
+      await A.locator('.nrow').waitFor();
+      if (await A.locator('.card.earn').count()) throw new Error('the earnings card is still on Me');
+      await tab(A, 'home');
+    });
+
+    await step('older purchases drop out of shorter time ranges', async () => {
+      // A second session for the creator, with its clock 10 days and then 400 days ahead.
+      const ctx = await browser.newContext(phone);
+      const T = await ctx.newPage();
+      watch(T, 'T');
+      try {
+        await T.clock.setFixedTime(new Date(Date.now() + 10 * 864e5));
+        await T.goto(BASE);
+        await T.locator('[data-act="signin"]').click();
+        await codeSignIn(T, `ava${run}@example.test`);
+        await T.locator('.hd.dash').waitFor();
+        await T.locator('.dsh .sc[data-v="week"]').click();
+        await T.locator('.dsh p', { hasText: 'No purchases this week.' }).waitFor();
+        if (await T.locator('.li.sup').count()) throw new Error('last week’s purchases show under this week');
+        await T.locator('.dsh .sc[data-v="all"]').click();
+        await T.locator('.li.sup', { hasText: 'Ben Collector' }).filter({ hasText: '$24' }).waitFor();
+        await T.clock.setFixedTime(new Date(Date.now() + 400 * 864e5));
+        await T.locator('.dsh .sc[data-v="year"]').click();
+        await T.locator('.dsh p', { hasText: 'No purchases this year.' }).waitFor();
+        await T.locator('.dsh .sc[data-v="month"]').click();
+        await T.locator('.dsh p', { hasText: 'No purchases this month.' }).waitFor();
+        await T.locator('.dsh .card.earn', { hasText: '$0' }).waitFor();
+      } finally {
+        await ctx.close();
+      }
+    });
+
+    await step('creator sees earnings and withdraws (demo)', async () => {
+      await A.locator('.hd.dash [aria-label="Transaction history"]').click();
+      await A.locator('h1', { hasText: 'Earnings' }).waitFor();
+      await A.locator('nav.tabs [data-v="home"][aria-current="page"]').waitFor();
       await A.locator('.card .big', { hasText: /₿0\.00024(?!\d)/ }).waitFor();
       await A.locator('.card .kv', { hasText: '$24' }).waitFor(); // 80% of $10 + $4 + $16
       await A.locator('.li', { hasText: 'requested a custom photo' }).filter({ hasText: '+$12.80' }).waitFor();
@@ -640,14 +708,26 @@ async function signup(page, role, name, email) {
         if (more.y < 47) throw new Error('more button is under the status bar ' + JSON.stringify(more));
         if (Math.round(tabs.y + tabs.height) !== vh || tabs.height !== 62 + 34) throw new Error('tab bar does not clear the home indicator ' + JSON.stringify(tabs));
         await A.locator('nav.tabs [data-v="home"]').click();
-        await A.locator('.feed .slide').first().waitFor();
-        const md = await A.locator('.feed .slide .md').first().boundingBox(), top = await A.locator('.topb').boundingBox();
-        if (md.y !== 0) throw new Error('feed media does not start at the top edge ' + JSON.stringify(md));
-        if (top.y < 47) throw new Error('feed tabs are under the status bar ' + JSON.stringify(top));
-        await shot(A, '12b-notch-feed');
+        await A.locator('.hd.dash').waitFor();
+        const hb = await A.locator('.hd.dash .ib').first().boundingBox();
+        if (hb.y < 47) throw new Error('Home header buttons are under the status bar ' + JSON.stringify(hb));
+        await shot(A, '12b-notch-home');
       } finally {
         await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: {} });
         await cdp.detach();
+      }
+      const cdpM = await M.context().newCDPSession(M);
+      await cdpM.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 47, bottom: 34 } });
+      try {
+        await tab(M, 'home');
+        await M.locator('.feed .slide').first().waitFor();
+        const md = await M.locator('.feed .slide .md').first().boundingBox(), top = await M.locator('.topb').boundingBox();
+        if (md.y !== 0) throw new Error('feed media does not start at the top edge ' + JSON.stringify(md));
+        if (top.y < 47) throw new Error('feed tabs are under the status bar ' + JSON.stringify(top));
+        await shot(M, '12c-notch-feed');
+      } finally {
+        await cdpM.send('Emulation.setSafeAreaInsetsOverride', { insets: {} });
+        await cdpM.detach();
       }
     });
 

@@ -69,7 +69,7 @@ export function start(root) {
     mark: '<path d="M6 3h12v18l-6-4-6 4z"/>', swap: '<path d="M7 7h12l-3-3M17 17H5l3 3"/>', play: '<path d="M8 5l11 7-11 7z"/>', spark: '<path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z"/>',
     flag: '<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>', ban: '<circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/>', out: '<path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10"/>',
     shield: '<path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/>', key: '<circle cx="8" cy="15" r="3.5"/><path d="M10.5 12.5L19 4M16 7l2.5 2.5"/>',
-    doc: '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/>', trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>'
+    doc: '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/>', hist: '<path d="M4 12a8 8 0 1 0 2.6-5.9"/><path d="M4 4.5v4h4"/><path d="M12 8v4.3l2.8 1.7"/>', trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>'
   };
   const ic = (n, s = 22, w = 2) => n === 'more'
     ? `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>`
@@ -594,6 +594,8 @@ export function start(root) {
     if (under) cover(v, under);
     schedule();
   }
+  // Views reached from both Home and Me light the tab they were opened from.
+  const fromTab = d => { const h = hist[hist.length - 1]; return h && h.name === 'dash' ? 'home' : d; };
   function go(name, prm) { if (cur) hist.push({name: cur.name, params: cur.params}); if (hist.length > 30) hist.shift(); show(name, prm); }
   // Slide `name` up over the current view, which stays where it is underneath (the feed keeps its media in place).
   function rise(name, prm) {
@@ -635,7 +637,7 @@ export function start(root) {
   function goTab(v) {
     hist.length = 0;
     if (!S.uid) { show('welcome'); return; }
-    if (v === 'home') show(S.feedTab === 'collected' ? 'collection' : 'feed', {tab: S.feedTab});
+    if (v === 'home') { if (S.prefs.role === 'collected') show('dash'); else show(S.feedTab === 'collected' ? 'collection' : 'feed', {tab: S.feedTab}); }
     else if (v === 'me') show(S.prefs.role === 'collected' ? 'cme' : 'me');
     else if (V[v]) show(v);
   }
@@ -1338,15 +1340,67 @@ ${subs.length ? `<div class="sec-t">Subscriptions</div>${subs.map(subRow).join('
     return {update: render, nav: 'me', set: v => { amt = +v; render(); }};
   };
 
+  // The collected side's Home: a summary of what you earn and who supports you most over a chosen time.
+  const RANGES = [['week', 'Week', 'this week'], ['month', 'Month', 'this month'], ['year', 'Year', 'this year'], ['all', 'All time', 'so far']];
+  let drange = 'month';
+  // The first day of the week where the viewer is (0 = Sunday), Monday where the browser can't say.
+  const weekDay = () => { try { const l = new Intl.Locale(navigator.language || 'en-US'), w = l.getWeekInfo ? l.getWeekInfo() : l.weekInfo; if (w && w.firstDay) return w.firstDay % 7; } catch (e) {} return 1; };
+  function rangeStart(k) {
+    const d = new Date(now()); d.setHours(0, 0, 0, 0);
+    if (k === 'week') d.setDate(d.getDate() - (d.getDay() - weekDay() + 7) % 7);
+    else if (k === 'month') d.setDate(1);
+    else if (k === 'year') d.setMonth(0, 1);
+    else return 0;
+    return d.getTime();
+  }
+  // Everyone who bought from you since `from`, most support first. Purchases by deleted accounts count as one.
+  function supporters(from) {
+    const m = new Map();
+    for (const x of sales()) {
+      if (x.at < from) continue;
+      const k = x.buyer || '', s = m.get(k) || {id: x.buyer || null, usd: 0, n: 0, kinds: new Set(), last: 0};
+      s.usd += netUsd(x); s.n++; s.kinds.add(x.kind); s.last = Math.max(s.last, x.at);
+      m.set(k, s);
+    }
+    return [...m.values()].map(s => ({...s, usd: r2(s.usd)})).sort((a, b) => b.usd - a.usd || b.n - a.n || b.last - a.last);
+  }
+  const KINDS = [['premium', 'premium'], ['msg', 'messaging'], ['custom', 'custom']];
+  const kindsText = set => { const t = listJoin(KINDS.filter(([k]) => set.has(k)).map(([, l]) => l)); return t.charAt(0).toUpperCase() + t.slice(1); };
+  V.dash = el => {
+    let last = '';
+    const render = () => {
+      const p = S.profiles.get(S.uid), coll = myCollectors(), ss = sales(), ms = monthStart(), earnedM = ss.filter(x => x.at >= ms).reduce((s, x) => s + netUsd(x), 0);
+      const [, , when] = RANGES.find(r => r[0] === drange), list = supporters(rangeStart(drange)), total = r2(list.reduce((s, x) => s + x.usd, 0)), top = list.length ? list[0].usd : 0;
+      const row = (x, i) => {
+        const inner = `<span class="rk">${i + 1}</span><span class="th">${thumbOf(x.id)}</span><span class="t"><span class="a">${esc(nameOf(x.id))}</span><span class="b">${x.n} ${x.n === 1 ? 'purchase' : 'purchases'} · ${kindsText(x.kinds)}</span><span class="bar"><i style="width:${top > 0 ? Math.max(3, Math.round(x.usd / top * 100)) : 0}%"></i></span></span><span class="amt pos">${usd(x.usd)}<small>${total > 0 ? Math.round(x.usd / total * 100) : 0}%</small></span>`;
+        return x.id ? `<button class="li sup" data-act="chat" data-pid="${esc(x.id)}">${inner}</button>` : `<div class="li sup">${inner}</div>`;
+      };
+      const body = !p
+        ? `<div class="msg"><h2>Set up your profile</h2><p>Your earnings and top supporters show up here once collectors can find you.</p><button class="btn pri" data-act="go" data-v="setup">Set up profile</button></div>`
+        : `<div class="scr dsh">${p.hidden ? '<p class="banner">Your profile is hidden from others while our team reviews a report.</p>' : ''}
+<button class="card earn" data-act="go" data-v="earnings"><span class="t"><span class="lab">Earned this month</span><span class="big">${usd(earnedM)}</span></span><span class="k"><b>${coll.length}</b><span>${coll.length === 1 ? 'collector' : 'collectors'}</span></span>${ic('chev', 18)}</button>
+<div class="hd2"><h2>Top supporters</h2></div>
+<div class="segc" role="group" aria-label="Time period">${RANGES.map(([k, l]) => `<button class="sc${k === drange ? ' on' : ''}" data-act="set" data-v="${k}" aria-pressed="${k === drange}">${l}</button>`).join('')}</div>
+${list.length ? `<p class="sm mut sums">${usd(total)} from ${list.length} ${list.length === 1 ? 'supporter' : 'supporters'} ${when}</p><div class="sups">${list.map(row).join('')}</div>`
+    : `<p class="mut pad">${ss.length ? `No purchases ${when}.` : 'No one has bought from you yet. Collectors who subscribe to premium, pay to message you or request a custom show up here, ranked by what they spend.'}</p>`}
+<div style="height:20px"></div></div>`;
+      const html = `<div class="hd dash"><button class="ib" data-act="go" data-v="earnings" aria-label="Transaction history">${ic('hist', 24)}</button><h1>Home</h1><button class="ib" data-act="go" data-v="upload" aria-label="New post">${ic('plus', 24, 2.2)}</button></div>${body}${navHtml('home')}`;
+      if (html !== last) { last = html; paint(el, html); }
+    };
+    render();
+    const iv = setInterval(render, 60000);
+    return {update: render, nav: 'home', set: v => { if (RANGES.some(r => r[0] === v)) { drange = v; render(); } }, unmount() { clearInterval(iv); }};
+  };
+
   V.cme = el => {
     let sig = '';
     const render = force => {
       const p = S.profiles.get(S.uid);
       if (!p) { sig = ''; return paint(el, `<div class="hd"><h1>Me</h1><button class="ib" data-act="more" aria-label="More options">${ic('more')}</button></div><div class="msg"><h2>Set up your profile</h2><p>Add a profile photo, background photos or videos, a few details and how you want to earn, so collectors can find you.</p><button class="btn pri" data-act="go" data-v="setup">Set up profile</button></div>${navHtml('me')}`); }
-      const L = pub(p), coll = myCollectors(), ss = sales(), ms = monthStart(), earnedM = ss.filter(x => x.at >= ms).reduce((s, x) => s + netUsd(x), 0), on = avNow(p), np = p.places.length + 1;
+      const L = pub(p), ss = sales(), on = avNow(p), np = p.places.length + 1;
       const pending = ss.filter(x => x.kind === 'custom' && !myDelivered(x.id) && x.buyer).length;
       const psub = subOf('plan'), pOn = planOn();
-      const ns = [p.updatedAt, coll.length, ss.length, pending, on, p.media.length, p.hidden, pOn, subLine(psub), S.subscribers, np, p.media.map(m => (m.id || m.seed) + (m.url || '')).join(','), postsSig(p), p.postCount, p.premiumCount].join();
+      const ns = [p.updatedAt, ss.length, pending, on, p.media.length, p.hidden, pOn, subLine(psub), S.subscribers, np, p.media.map(m => (m.id || m.seed) + (m.url || '')).join(','), postsSig(p), p.postCount, p.premiumCount].join();
       if (ns === sig && !force) return;
       sig = ns;
       paint(el, `<div class="scr"><div class="cov c210">${mediaHtml(L[0], {play: true})}<button class="ib fl" style="right:10px" data-act="more" aria-label="More options">${ic('more')}</button></div>
@@ -1354,7 +1408,6 @@ ${subs.length ? `<div class="sec-t">Subscriptions</div>${subs.map(subRow).join('
 ${p.hidden ? '<p class="banner">Your profile is hidden from others while our team reviews a report.</p>' : ''}
 <div class="nrow"><div class="nmb"><h1 class="pn">${esc(p.name)}, ${p.age}</h1><div class="meta mut" style="margin-top:6px">${ic('pin', 15)}<span>${esc(p.city)}</span></div></div><button class="btn pri sm npost" data-act="go" data-v="upload">${ic('plus', 16, 2.6)}New post</button></div>
 <div class="kv"><div><b>${p.postCount + p.premiumCount}</b><span>Posts</span></div><div><b>${S.subscribers}</b><span>${S.subscribers === 1 ? 'Subscriber' : 'Subscribers'}</span></div></div>
-<button class="card earn" data-act="go" data-v="earnings"><span class="t"><span class="lab">Earned this month</span><span class="big">${usd(earnedM)}</span></span><span class="k"><b>${coll.length}</b><span>${coll.length === 1 ? 'collector' : 'collectors'}</span></span>${ic('chev', 18)}</button>
 ${p.customOn || pending ? `<button class="rowb in" data-act="go" data-v="requests">${ic('spark')}<span>Custom requests</span>${pending ? `<b class="cntw">${pending} to deliver</b>` : '<span class="sm mut" style="flex:none">None waiting</span>'}${ic('chev', 18)}</button>` : ''}
 <div class="avrow"><span class="t"><b>Available</b><span class="sm mut">${on ? `Showing in Available and on the map${np > 1 ? ` at ${np} places` : ''} until ` + esc(fmtTime(p.availableUntil)) : pOn ? 'Switch on to show in Available and on the map for 4 hours' : `Part of the premium account, from ${usd(PLAN_USD().week.usd)} a week`}</span></span><button class="sw" role="switch" aria-checked="${on}" aria-label="Available" data-act="avail"><i></i></button></div>
 <button class="rowb in" data-act="availsheet">${ic('pin')}<span>Your places</span><span class="sm mut" style="flex:none">${np === 1 ? esc(p.city) : `${esc(p.city)} +${np - 1}`}</span>${ic('chev', 18)}</button>
@@ -1548,6 +1601,7 @@ ${pickerControls('ufile')}
 
   V.earnings = el => {
     let tab = 'Sales', arm = false, busy = false;
+    const tabv = fromTab('me');
     const calc = () => {
       const ss = sales(), pays = S.wallet.payouts.map(x => ({at: +(x && x.at) || 0, amount: +(x && x.amount) || 0, usd: x && x.usd != null ? +x.usd : null})).sort((a, b) => b.at - a.at);
       const earned = ss.reduce((s, x) => s + net(x.amount), 0), paid = pays.reduce((s, x) => s + x.amount, 0);
@@ -1564,10 +1618,10 @@ ${pickerControls('ufile')}
 <div class="rowb">${ic('bank')}<span>Demo payouts: no bitcoin is sent</span></div>
 <p class="fine pad16" style="margin-top:10px">Collecting you is free. You earn from premium subscriptions, paid messages and custom requests, and keep ${100 - FEE * 100}% after a ${FEE * 100}% platform fee. Sales are listed at their dollar price; you’re paid in bitcoin. Payments and payouts are demo-only for now.</p>
 <div class="segc" style="margin-top:18px">${['Sales', 'Payouts'].map(x => `<button class="sc${x === tab ? ' on' : ''}" data-act="set" data-v="${x}">${x}</button>`).join('')}</div>
-<div style="margin-top:8px">${rows}</div><div style="height:20px"></div></div>${navHtml('me')}`);
+<div style="margin-top:8px">${rows}</div><div style="height:20px"></div></div>${navHtml(tabv)}`);
     };
     render();
-    return {update: render, nav: 'me', set: v => { tab = v; render(); }, withdraw: async () => {
+    return {update: render, nav: tabv, set: v => { tab = v; render(); }, withdraw: async () => {
       const {avail} = calc();
       if (!(avail > 0) || !canAct() || busy) return;
       if (!arm) { arm = true; render(); return; }

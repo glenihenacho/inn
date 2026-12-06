@@ -491,7 +491,7 @@ route('POST', 'uploads', async (req, _p, body) => {
   });
 });
 
-// Collect & like -------------------------------------------------------------------------------
+// Collect --------------------------------------------------------------------------------------
 
 route('POST', 'collect', async (req, _p, body) => {
   const { user } = await requireUser(req);
@@ -502,19 +502,6 @@ route('POST', 'collect', async (req, _p, body) => {
   } else {
     id(body.pid, 'profile');
     await q('delete from collects where collector_id = $1 and profile_id = $2', [user.id, body.pid]);
-  }
-  return withState(user);
-});
-
-route('POST', 'like', async (req, _p, body) => {
-  const { user } = await requireUser(req);
-  await rateLimit(`like:${user.id}`, 600, 3600);
-  if (bool(body.on)) {
-    await visibleProfile(user.id, body.pid);
-    await q('insert into likes (liker_id, profile_id) values ($1, $2) on conflict do nothing', [user.id, body.pid]);
-  } else {
-    id(body.pid, 'profile');
-    await q('delete from likes where liker_id = $1 and profile_id = $2', [user.id, body.pid]);
   }
   return withState(user);
 });

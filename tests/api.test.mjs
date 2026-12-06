@@ -276,10 +276,10 @@ async function main() {
   r = await B.post('collect', { pid: bId, on: true });
   check('cannot collect self', r.status === 400, r);
   r = await B.post('like', { pid: aId, on: true });
-  check('B likes A', r.status === 200 && r.data.state.profiles.find((p) => p.id === aId).likes === 1, r.status);
+  check('likes are gone: no like endpoint', r.status === 404, r.status);
   r = await A.get('state');
   check('A sees collector B', r.data.collectors.some(([c]) => c === bId) && r.data.names[bId] === 'Ben Collector', { c: r.data.collectors, n: r.data.names });
-  check('A sees like from B', r.data.likesOnMe.some(([l]) => l === bId), r.data.likesOnMe);
+  check('likes are gone: no like data in state', !('likesOnMe' in r.data) && !('myLikes' in r.data) && r.data.profiles.every((p) => !('likes' in p)), Object.keys(r.data));
 
   // --- wallet & purchases
   await setRate(100000);

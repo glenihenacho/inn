@@ -168,6 +168,11 @@ async function signup(page, role, name, email) {
       await A.locator('.pn', { hasText: aName }).waitFor();
       await A.locator('.pav img').waitFor();
       await A.locator('.cov img').waitFor();
+      // New post sits at the far right of the name row.
+      const nb = await A.locator('.nrow .npost').boundingBox(), nm = await A.locator('.nrow .pn').boundingBox(), vw = A.viewportSize().width;
+      if (!nb || !nm || nb.x + nb.width < vw - 24 || nb.x < nm.x + nm.width || Math.abs((nb.y + nb.height / 2) - (nm.y + nm.height / 2)) > 30) throw new Error('New post button is not beside the name: ' + JSON.stringify({ nb, nm }));
+      if (await A.locator('.btn.wide', { hasText: 'New post' }).count()) throw new Error('old New post button is still shown');
+      if (await A.locator('.kv', { hasText: 'Likes' }).count()) throw new Error('likes are still shown on Me');
       await shot(A, '03-creator-me');
     });
 
@@ -280,13 +285,11 @@ async function signup(page, role, name, email) {
       if (n < 7) throw new Error('expected creator + 6 samples, got ' + n);
     });
 
-    await step('collector collects and double-taps to like', async () => {
+    await step('collector collects', async () => {
       const slide = B.locator(`.slide[data-pid="${aId}"]`);
       await slide.locator('.pill[data-act="collect"]').click();
       await toast(B, new RegExp(`Collected ${aName}`));
       await slide.locator('.pill.on', { hasText: 'Collected' }).waitFor();
-      await slide.locator('.tz.r').dblclick();
-      await slide.locator('.pop').waitFor({ state: 'attached' });
     });
 
     await step('collector steps through photos with a tap', async () => {
@@ -300,8 +303,12 @@ async function signup(page, role, name, email) {
     await step('collector opens profile; premium is locked', async () => {
       await B.locator(`.slide[data-pid="${aId}"] .lnk`).click();
       await B.locator('.pn', { hasText: aName }).waitFor();
-      await B.locator('.kv', { hasText: '1Likes' }).waitFor();
+      // The cover opens on the background item that was in focus in the feed (the second one, a video).
+      await B.locator('.cov .segs i').nth(1).and(B.locator('.cov .segs i.on')).waitFor();
+      await B.locator('.cov video').waitFor({ state: 'attached' });
+      await B.locator('.cov .covb[data-i="1"]').waitFor();
       await B.locator('.kv', { hasText: '2Posts' }).waitFor();
+      if (await B.locator('.kv', { hasText: 'Likes' }).count()) throw new Error('likes are still shown');
       await B.locator('.pav img').waitFor();
       await B.locator('.ptabs [data-v="Posts"][aria-selected="true"]').waitFor();
       await B.locator('.post .ptx', { hasText: 'New work this week.' }).waitFor();
@@ -312,6 +319,22 @@ async function signup(page, role, name, email) {
       await B.locator('.plk', { hasText: '2 photos and 1 video · Subscribe to see it' }).waitFor();
       if (await B.locator('.post', { hasText: 'Studio day' }).count()) throw new Error('locked premium text is visible');
       await shot(B, '05-profile-locked');
+    });
+
+    await step('stepping the background viewer moves the cover and the feed with it', async () => {
+      await B.locator('.cov .covb').click();
+      await B.locator('.vw .bar', { hasText: '2 of 3' }).waitFor();
+      await B.locator('.vw .tz.r').click();
+      await B.locator('.vw .bar', { hasText: '3 of 3' }).waitFor();
+      await B.locator('.vw [data-act="vclose"]').click();
+      await B.locator('.cov .segs i').nth(2).and(B.locator('.cov .segs i.on')).waitFor();
+      await B.locator('.cov .covb[data-i="2"]').waitFor();
+      await B.locator('[data-act="back"]').first().click();
+      const slide = B.locator(`.slide[data-pid="${aId}"]`);
+      await slide.locator('.segs i').nth(2).and(slide.locator('.segs i.on')).waitFor();
+      await slide.locator('.irow .pm').click();
+      await B.locator('.ptabs [data-v="Premium"][aria-selected="true"]').waitFor();
+      await B.locator('.cov .segs i').nth(2).and(B.locator('.cov .segs i.on')).waitFor();
     });
 
     await step('collector tops up and unlocks premium', async () => {
@@ -372,11 +395,10 @@ async function signup(page, role, name, email) {
       await B.locator('.rq', { hasText: 'Waiting' }).waitFor();
     });
 
-    await step('creator sees collect, like and sales in Alerts', async () => {
+    await step('creator sees collect and sales in Alerts', async () => {
       await A.reload();
       await tab(A, 'alerts');
       await A.locator('.li', { hasText: 'collected you' }).waitFor();
-      await A.locator('.li', { hasText: 'liked your profile' }).waitFor();
       await A.locator('.li', { hasText: 'subscribed to your premium posts' }).waitFor();
       await A.locator('.li', { hasText: 'requested a custom photo' }).waitFor();
       await shot(A, '08-alerts');

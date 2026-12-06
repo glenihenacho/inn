@@ -17,7 +17,7 @@ export default function Privacy() {
           <li><b>Account:</b> your name and email address. You sign in with one-time codes we email you, so there’s no password to store. Codes are kept only in scrambled (hashed) form and expire after 10 minutes.</li>
           <li><b>Profile:</b> if you set one up, your display name, age, city, bio, interests, prices, the places you add for Available, your profile photo, and your background photos and videos.</li>
           <li><b>Posts:</b> the text, photos and videos you post, and whether each post is public or premium.</li>
-          <li><b>Activity:</b> who you collect and like, your demo purchases, top-ups and payouts, custom requests and deliveries, messages, blocks and reports.</li>
+          <li><b>Activity:</b> who you collect, your demo purchases, top-ups and payouts, custom requests and deliveries, messages, blocks and reports.</li>
           <li><b>Security data:</b> your IP address is used briefly to limit sign-in and sign-up attempts.</li>
         </ul>
 
@@ -27,7 +27,7 @@ export default function Privacy() {
           <li>Premium posts are visible only to members who subscribe to them.</li>
           <li>Custom deliveries are visible only to you and the person who requested them.</li>
           <li>Messages are visible only to the two people in the conversation.</li>
-          <li>Your name is shown to people you collect, like, message or buy from.</li>
+          <li>Your name is shown to people you collect, message or buy from.</li>
           <li>Moderators reviewing a report can see the reported account’s profile and email address.</li>
         </ul>
 
@@ -41,7 +41,7 @@ export default function Privacy() {
         <p>Collect runs on Vercel. Account and activity data is kept in a Postgres database provided through Vercel, photos and videos are kept in Vercel Blob storage, and sign-in emails are sent through Resend.</p>
 
         <h2>Deleting your data</h2>
-        <p>Delete your account any time from Me → Options → Account. This permanently removes your profile, photos, videos, messages, collection and likes. Records of demo purchases between you and another member stay in that member’s history without your name.</p>
+        <p>Delete your account any time from Me → Options → Account. This permanently removes your profile, photos, videos, posts, messages and collection. Records of demo purchases between you and another member stay in that member’s history without your name.</p>
 
         <h2>Age</h2>
         <p>Collect is only for adults 18 and older. We remove accounts we learn belong to anyone younger.</p>

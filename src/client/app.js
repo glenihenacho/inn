@@ -16,7 +16,7 @@ export function start(root) {
   const INTERESTS = ['Photography', 'Coffee', 'Live music', 'Food', 'Vinyl', 'Cycling', 'Dance', 'Swimming', 'Travel', 'Design', 'Jazz', 'Sketching', 'Books', 'Running', 'Markets', 'Art', 'Hiking', 'Film', 'Yoga', 'Karaoke'];
   const REASONS = {spam: 'Spam or scam', fake: 'Fake profile or impersonation', inappropriate: 'Inappropriate photos or videos', underage: 'May be under 18', harassment: 'Harassment or hate', other: 'Something else'};
   const blankState = () => ({
-    ts: 0, profiles: new Map(), myCollects: new Map(), collectors: new Map(), myLikes: new Map(), likesOnMe: new Map(),
+    ts: 0, profiles: new Map(), myCollects: new Map(), collectors: new Map(),
     buys: [], sales: [], delivTo: new Map(), delivBy: new Map(), threads: new Map(), names: {}, blocked: new Set(),
     prefs: {role: null, seenAlertsAt: 0, readAt: {}}, wallet: {balance: 0, topups: [], payouts: [], plans: []}, subs: [], subscribers: 0
   });
@@ -64,7 +64,7 @@ export function start(root) {
     user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.5 4.5-6 8-6s7 1.5 8 6"/>', wallet: '<path d="M4 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a1 1 0 0 1-1-1z"/><path d="M4 7l11-3v3"/><path d="M16 13.5h4"/>',
     check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>', lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>', plus: '<path d="M12 5v14M5 12h14"/>',
     send: '<path d="M12 19V5M6 11l6-6 6 6"/>', mute: '<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9l4 6M21 9l-4 6"/>', sound: '<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 8.5a5 5 0 0 1 0 7"/>',
-    heart: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>', card: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M3 10h18"/>',
+    card: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M3 10h18"/>',
     bank: '<path d="M3 10l9-6 9 6M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18"/>', chev: '<path d="M9 6l6 6-6 6"/>', image: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/>',
     mark: '<path d="M6 3h12v18l-6-4-6 4z"/>', swap: '<path d="M7 7h12l-3-3M17 17H5l3 3"/>', play: '<path d="M8 5l11 7-11 7z"/>', spark: '<path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z"/>',
     flag: '<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>', ban: '<circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/>', out: '<path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10"/>',
@@ -73,7 +73,7 @@ export function start(root) {
   };
   const ic = (n, s = 22, w = 2) => n === 'more'
     ? `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>`
-    : `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="${n === 'play' || n === 'heartf' ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n === 'heartf' ? 'heart' : n]}</svg>`;
+    : `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="${n === 'play' ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n]}</svg>`;
 
   const PAL = [
     ['#2b1b3d', '#f0876a', '#ffd29d', '#8a3d57', '#5a2446', '#2a1230'],
@@ -146,7 +146,7 @@ export function start(root) {
       postCount: Math.max(0, Math.floor(+p.postCount || 0)), premiumCount: Math.max(0, Math.floor(+p.premiumCount || 0)),
       availableUntil: +p.availableUntil || 0, availableSince: +p.availableSince || 0, sample: p.sample === true,
       pos: {x: clamp(+pos.x, .08, .92, .5), y: clamp(+pos.y, .1, .58, .3)}, createdAt: +p.createdAt || 0, updatedAt: +p.updatedAt || 0,
-      likes: Math.max(0, Math.floor(+p.likes || 0)), hidden: p.hidden === true,
+      hidden: p.hidden === true,
       places: (Array.isArray(p.places) ? p.places : []).filter(l => l && l.id).slice(0, 8).map(l => { const q = l.pos && typeof l.pos === 'object' ? l.pos : {}; return {id: String(l.id), name: str(l.name, 40) || 'A place', pos: {x: clamp(+q.x, .08, .92, .5), y: clamp(+q.y, .1, .58, .3)}}; })};
   }
   // A profile has a separate avatar, a background (media: the full-screen photos and videos in the feed and on the
@@ -176,8 +176,6 @@ export function start(root) {
     S.profiles = new Map((st.profiles || []).filter(p => p && p.id).map(p => [String(p.id), normProfile(p)]));
     S.myCollects = new Map(st.myCollects || []);
     S.collectors = new Map(st.collectors || []);
-    S.myLikes = new Map(st.myLikes || []);
-    S.likesOnMe = new Map(st.likesOnMe || []);
     S.buys = (st.buys || []).filter(x => x && x.id);
     S.sales = (st.sales || []).filter(x => x && x.id).sort((a, b) => b.at - a.at);
     S.delivTo = new Map(Object.entries(st.delivTo || {}).map(([k, d]) => [k, {pid: d.pid, at: +d.at || 0, note: str(d.note, 140), media: normMedia(d.media, 6)}]));
@@ -211,7 +209,6 @@ export function start(root) {
   const delivTo = (pid, reqId) => { const d = S.delivTo.get(reqId); return d && d.pid === pid ? d : null; };
   const delivItem = reqId => S.delivBy.get(reqId) || null;
   const myDelivered = reqId => S.delivBy.has(reqId);
-  const likesOf = pid => (S.profiles.get(pid) || {likes: 0}).likes;
   const avNow = p => !!p && p.availableUntil > now();
   const hasProfile = () => !!S.uid && S.profiles.has(S.uid);
   const nameOf = id => !id ? 'A deleted account' : (S.profiles.get(id) || {}).name || S.names[id] || 'Someone';
@@ -242,7 +239,6 @@ export function start(root) {
     const out = [];
     if (hasProfile()) {
       for (const c of myCollectors()) out.push({k: 'collect', who: c.cid, at: c.at});
-      for (const [lid, at] of S.likesOnMe) out.push({k: 'like', who: lid, at: +at || 0});
       for (const x of sales()) out.push({k: 'sale', who: x.buyer, at: x.at, x});
     }
     for (const c of myItems()) {
@@ -346,16 +342,6 @@ export function start(root) {
     changed();
     const r = await mutate('collect', {pid, on: !has});
     if (r) toast(has ? `Removed ${nameOf(pid)} from your collection` : `Collected ${nameOf(pid)}`);
-  }
-  function toggleLike(pid) {
-    if (!canAct()) return null;
-    const p = S.profiles.get(pid);
-    const liked = !S.myLikes.has(pid);
-    if (liked) S.myLikes.set(pid, now()); else S.myLikes.delete(pid);
-    if (p) p.likes = Math.max(0, p.likes + (liked ? 1 : -1));
-    changed();
-    mutate('like', {pid, on: liked});
-    return liked;
   }
   async function sendMsg(oid, text) {
     text = String(text).trim().slice(0, 500);
@@ -545,7 +531,9 @@ export function start(root) {
     if (!VW) return;
     const list = scopeList(VW.pid, VW.sc), n = VW.i + d;
     if (n < 0 || n >= list.length) return;
-    VW.i = n; drawViewer();
+    VW.i = n;
+    if (VW.sc === 'public') { S.mIdx[VW.pid] = n; changed(); }
+    drawViewer();
   }
 
   // ---- posts: text with up to four photos or videos, laid out in a rounded grid below the text ---------------
@@ -614,11 +602,13 @@ export function start(root) {
     if (VW) drawViewer();
   }
 
+  // Which background item is in focus for a profile: shared by the feed carousel, the profile cover and the viewer.
+  const focusOf = pid => { const p = S.profiles.get(pid), n = p ? pub(p).length : 0; return Math.max(0, Math.min(S.mIdx[pid] || 0, n - 1)); };
   function slideHtml(p) {
-    const L = pub(p), i = Math.min(S.mIdx[p.id] || 0, L.length - 1), n = p.premiumCount;
+    const L = pub(p), i = focusOf(p.id), n = p.premiumCount;
     return `<section class="slide" data-pid="${esc(p.id)}" aria-label="${esc(p.name)}"><div class="md">${mediaHtml(L[i])}</div><div class="st"></div><div class="sh"></div>
 <div class="segs">${L.length > 1 ? L.map((_, j) => `<i class="${j === i ? 'on' : ''}"></i>`).join('') : ''}</div>${p.sample ? '<span class="tag">Sample profile</span>' : ''}
-<button class="tz l" data-act="tap" data-d="-1" aria-label="Previous photo or video"></button><button class="tz r" data-act="tap" data-d="1" aria-label="Next photo or video. Double-tap to like."></button>
+<button class="tz l" data-act="tap" data-d="-1" aria-label="Previous photo or video"></button><button class="tz r" data-act="tap" data-d="1" aria-label="Next photo or video"></button>
 <div class="info"><div class="nmr"><h2 class="nm">${esc(p.name)}, ${p.age}</h2><span class="cb">${collectPill(p)}</span></div>
 <div class="meta">${ic('pin', 15)}<span class="wh">${esc(where(p))}</span><span class="avs">${avNow(p) ? AVAIL : ''}</span></div>
 ${p.bio ? `<p class="bio">${esc(p.bio)}</p>` : ''}${p.interests.length ? `<div class="chips">${p.interests.map(x => `<span class="chip">${esc(x)}</span>`).join('')}</div>` : ''}
@@ -633,34 +623,19 @@ ${p.bio ? `<p class="bio">${esc(p.bio)}</p>` : ''}${p.interests.length ? `<div c
     const setup = S.prefs.role === 'collected' && !hasProfile();
     return `<div class="empty"><h2>No profiles yet</h2><p>${setup ? 'Set up your profile and be the first one here.' : 'Profiles appear here as people set them up.'}</p>${setup ? '<button class="btn pri" data-act="go" data-v="setup">Set up your profile</button>' : ''}</div>`;
   }
-  let lastTap = {t: 0, pid: ''}, tapTimer = 0;
   function tap(t) {
     const s = t.closest('.slide');
-    if (!s) return;
-    const pid = s.dataset.pid, d = +t.dataset.d, n = now();
-    if (lastTap.pid === pid && n - lastTap.t < 300) {
-      clearTimeout(tapTimer); lastTap = {t: 0, pid: ''};
-      const r = toggleLike(pid);
-      if (r !== null) heartPop(s, r);
-      return;
-    }
-    lastTap = {t: n, pid}; clearTimeout(tapTimer);
-    tapTimer = setTimeout(() => stepMedia(s, pid, d), 300);
+    if (s) stepMedia(s, s.dataset.pid, +t.dataset.d);
   }
   function stepMedia(s, pid, d) {
     const p = S.profiles.get(pid);
     if (!p || !s.isConnected) return;
-    const L = pub(p), was = Math.min(S.mIdx[pid] || 0, L.length - 1), i = Math.max(0, Math.min(L.length - 1, was + d));
+    const L = pub(p), was = focusOf(pid), i = Math.max(0, Math.min(L.length - 1, was + d));
     if (i === was) return;
     S.mIdx[pid] = i;
     s.querySelector('.md').innerHTML = mediaHtml(L[i]);
     s.querySelectorAll('.segs i').forEach((x, j) => x.classList.toggle('on', j === i));
     if (cur && cur.api.play) cur.api.play();
-  }
-  function heartPop(s, liked) {
-    const h = document.createElement('div'); h.className = 'pop'; h.innerHTML = ic(liked ? 'heartf' : 'heart', 120, 1.6);
-    s.appendChild(h); setTimeout(() => h.remove(), 850);
-    if (!liked) toast('Like removed');
   }
 
   // Top-ups that cover a payment of `sats`: the exact shortfall (rounded up to 1,000 sats) and dollar amounts above it.
@@ -1108,9 +1083,9 @@ ${S.uid ? '<p class="fine">You can switch sides any time from Me.</p>' : `<p cla
     const render = force => {
       const p = S.profiles.get(pid);
       if (!p) { sig = ''; return paint(el, `<div class="hd bk"><button class="ib" data-act="back" aria-label="Back">${ic('back')}</button></div><div class="msg"><h2>Profile not found</h2><p>It may have been removed.</p></div>`); }
-      const own = pid === S.uid, col = isCol(pid), L = pub(p), PP = pubPosts(p), R = premPosts(p), open = premiumOpen(pid), psub = own ? null : subOf('premium', pid), mOpen = own || canMessage(pid);
+      const own = pid === S.uid, col = isCol(pid), L = pub(p), ci = focusOf(pid), PP = pubPosts(p), R = premPosts(p), open = premiumOpen(pid), psub = own ? null : subOf('premium', pid), mOpen = own || canMessage(pid);
       const reqs = own ? [] : myBuys().filter(x => x.kind === 'custom' && x.pid === pid).sort((a, b) => b.at - a.at);
-      const ns = [p.updatedAt, col, likesOf(pid), avNow(p), tab, open, subLine(psub), p.premiumPrice, mOpen, p.places.map(l => l.id).join('.'), p.media.map(m => (m.id || m.seed) + (m.url || '')).join(','), postsSig(p), p.postCount, p.premiumCount, reqs.map(x => x.id + (delivTo(pid, x.id) ? 'd' : '')).join('.')].join();
+      const ns = [p.updatedAt, col, ci, avNow(p), tab, open, subLine(psub), p.premiumPrice, mOpen, p.places.map(l => l.id).join('.'), p.media.map(m => (m.id || m.seed) + (m.url || '')).join(','), postsSig(p), p.postCount, p.premiumCount, reqs.map(x => x.id + (delivTo(pid, x.id) ? 'd' : '')).join('.')].join();
       if (ns === sig && !force) return;
       sig = ns;
       let content;
@@ -1127,10 +1102,10 @@ ${S.uid ? '<p class="fine">You can switch sides any time from Me.</p>' : `<p cla
         content = (p.customOn ? `<div class="pw"><div class="pwh">${ic('spark', 20)}<b>Request a custom</b></div><p class="mut">A photo or video ${esc(p.name)} makes just for you. Only you can see it.</p><div class="price"><span class="big">${usdC(p.customPrice)}</span><span class="mut">per request, paid in bitcoin</span></div><button class="btn pri wide" data-act="custom" data-pid="${esc(pid)}">Request custom</button></div>` : `<p class="mut pad">${esc(p.name)} isn’t taking custom requests right now.</p>`)
           + (reqs.length ? `<div class="sec-t">Your requests</div>${reqs.map(x => reqCard(p, x)).join('')}` : '');
       }
-      paint(el, `<div class="scr"><div class="cov">${mediaHtml(L[0], {play: true})}${L.length ? `<button class="covb" data-act="view" data-pid="${esc(pid)}" data-sc="public" data-i="0" aria-label="Open ${esc(p.name)}’s photos and videos"></button>` : ''}<button class="ib fl" style="left:10px" data-act="back" aria-label="Back">${ic('back')}</button>${p.sample ? '<span class="tag" style="top:22px;left:64px">Sample profile</span>' : ''}${own ? '' : `<button class="ib fl" style="right:10px" data-act="person" data-uid="${esc(pid)}" aria-label="More options">${ic('more')}</button>`}</div>
+      paint(el, `<div class="scr"><div class="cov">${mediaHtml(L[ci], {play: true})}${L.length > 1 ? `<div class="segs">${L.map((_, j) => `<i class="${j === ci ? 'on' : ''}"></i>`).join('')}</div>` : ''}${L.length ? `<button class="covb" data-act="view" data-pid="${esc(pid)}" data-sc="public" data-i="${ci}" aria-label="Open ${esc(p.name)}’s photos and videos, ${ci + 1} of ${L.length}"></button>` : ''}<button class="ib fl" style="left:10px" data-act="back" aria-label="Back">${ic('back')}</button>${p.sample ? '<span class="tag" style="top:22px;left:64px">Sample profile</span>' : ''}${own ? '' : `<button class="ib fl" style="right:10px" data-act="person" data-uid="${esc(pid)}" aria-label="More options">${ic('more')}</button>`}</div>
 <div class="pb"><div class="pav">${thumbOf(p.id)}</div>
 <div><h1 class="pn">${esc(p.name)}, ${p.age}</h1><div class="meta mut" style="margin-top:6px">${ic('pin', 15)}<span>${esc(p.city)}</span>${avNow(p) ? AVAIL : ''}</div>${avNow(p) && p.places.length ? `<p class="sm mut" style="margin-top:6px">Available in ${esc(listJoin([p.city, ...p.places.map(l => l.name)]))}</p>` : ''}</div>
-<div class="kv"><div><b>${p.postCount + p.premiumCount}</b><span>Posts</span></div><div><b>${likesOf(pid)}</b><span>Likes</span></div></div>
+<div class="kv"><div><b>${p.postCount + p.premiumCount}</b><span>Posts</span></div></div>
 ${p.bio ? `<p class="txt">${esc(p.bio)}</p>` : ''}${p.interests.length ? `<div class="chips">${p.interests.map(x => `<span class="chip">${esc(x)}</span>`).join('')}</div>` : ''}
 ${own ? `<p class="note">This is how collectors see your profile.${p.hidden ? ' It’s hidden from others while a report is reviewed.' : ''}</p>` : `<div class="row2">${col ? `<button class="btn go" data-act="ctoggle" data-pid="${esc(pid)}" aria-pressed="true">${ic('check', 18, 2.6)}Collected</button>` : `<button class="btn pri" data-act="ctoggle" data-pid="${esc(pid)}" aria-pressed="false">${ic('plus', 18, 2.4)}Collect</button>`}<button class="btn sec" data-act="chat" data-pid="${esc(pid)}">${mOpen ? 'Message' : `${ic('lock', 16)}Message · ${usdC(p.msgPrice)}`}</button></div>`}</div>
 <div class="ptabs" role="tablist">${['Posts', 'Premium', 'Custom'].map(t => `<button role="tab" aria-selected="${t === tab}" class="${t === tab ? 'on' : ''}" data-act="set" data-v="${t}">${t === 'Premium' && !open && p.premiumCount ? ic('lock', 14, 2.4) + ' ' : ''}${t}</button>`).join('')}</div>
@@ -1159,7 +1134,6 @@ ${content}<div style="height:16px"></div></div>`);
   function alertRow(a, n) {
     const cls = 'li' + (n ? ' new' : '');
     if (a.k === 'collect') return `<div class="${cls}"><span class="th">${thumbOf(a.who)}</span><span class="t"><span class="a2"><b>${esc(nameOf(a.who))}</b> collected you</span><span class="b">${ago(a.at)}</span></span><button class="sc" data-act="chat" data-pid="${esc(a.who)}">Message</button></div>`;
-    if (a.k === 'like') return `<div class="${cls}"><span class="th">${thumbOf(a.who)}</span><span class="t"><span class="a2"><b>${esc(nameOf(a.who))}</b> liked your profile</span><span class="b">${ago(a.at)}</span></span></div>`;
     if (a.k === 'sale') {
       const x = a.x, todo = x.kind === 'custom' && !myDelivered(x.id) && !!x.buyer;
       return `<div class="${cls}"><span class="th">${thumbOf(a.who)}</span><span class="t"><span class="a2"><b>${esc(nameOf(a.who))}</b> ${saleText(x)}</span><span class="b">${ago(a.at)}, you earned ${usd(netUsd(x))}</span></span>${todo ? `<button class="sc on" data-act="deliver" data-id="${esc(x.id)}">Deliver</button>` : x.buyer ? `<button class="sc" data-act="chat" data-pid="${esc(a.who)}">Message</button>` : ''}</div>`;
@@ -1170,7 +1144,7 @@ ${content}<div style="height:16px"></div></div>`);
     return `<button class="${cls}" data-act="profile" data-pid="${esc(a.pid)}" data-tab="${isPrem ? 'Premium' : 'Posts'}"><span class="th">${thumbOf(a.pid)}</span><span class="t"><span class="a2"><b>${esc(nameOf(a.pid))}</b> posted${isPrem ? ' to premium' : ''}${x.text ? ': ' + esc(snip(x.text, 70)) : ''}</span><span class="b">${ago(a.at)}</span></span>${m ? `<span class="th sq">${mediaHtml(m)}</span>` : ''}</button>`;
   }
   V.alerts = el => {
-    const seen = S.prefs.seenAlertsAt || 0, kinds = {Collects: ['collect'], Sales: ['sale'], Available: ['avail'], Activity: ['like', 'post', 'deliv']};
+    const seen = S.prefs.seenAlertsAt || 0, kinds = {Collects: ['collect'], Sales: ['sale'], Available: ['avail'], Activity: ['post', 'deliv']};
     let f = 'All';
     const all0 = alerts();
     if (all0.some(a => a.at > seen)) setPrefs({seenAlertsAt: Math.max(now(), ...all0.map(a => a.at))});
@@ -1308,14 +1282,14 @@ ${subs.length ? `<div class="sec-t">Subscriptions</div>${subs.map(subRow).join('
       const L = pub(p), coll = myCollectors(), ss = sales(), ms = monthStart(), earnedM = ss.filter(x => x.at >= ms).reduce((s, x) => s + netUsd(x), 0), on = avNow(p), np = p.places.length + 1;
       const pending = ss.filter(x => x.kind === 'custom' && !myDelivered(x.id) && x.buyer).length;
       const psub = subOf('plan'), pOn = planOn();
-      const ns = [p.updatedAt, coll.length, ss.length, pending, likesOf(S.uid), on, p.media.length, p.hidden, pOn, subLine(psub), S.subscribers, np, p.media.map(m => (m.id || m.seed) + (m.url || '')).join(','), postsSig(p), p.postCount, p.premiumCount].join();
+      const ns = [p.updatedAt, coll.length, ss.length, pending, on, p.media.length, p.hidden, pOn, subLine(psub), S.subscribers, np, p.media.map(m => (m.id || m.seed) + (m.url || '')).join(','), postsSig(p), p.postCount, p.premiumCount].join();
       if (ns === sig && !force) return;
       sig = ns;
       paint(el, `<div class="scr"><div class="cov c210">${mediaHtml(L[0], {play: true})}<button class="ib fl" style="right:10px" data-act="more" aria-label="More options">${ic('more')}</button></div>
 <div class="pb"><div class="pav">${thumbOf(p.id)}${on ? '<span class="dot"></span>' : ''}</div>
 ${p.hidden ? '<p class="banner">Your profile is hidden from others while our team reviews a report.</p>' : ''}
-<div><h1 class="pn">${esc(p.name)}, ${p.age}</h1><div class="meta mut" style="margin-top:6px">${ic('pin', 15)}<span>${esc(p.city)}</span></div></div>
-<div class="kv"><div><b>${p.postCount + p.premiumCount}</b><span>Posts</span></div><div><b>${likesOf(S.uid)}</b><span>Likes</span></div><div><b>${S.subscribers}</b><span>${S.subscribers === 1 ? 'Subscriber' : 'Subscribers'}</span></div></div>
+<div class="nrow"><div class="nmb"><h1 class="pn">${esc(p.name)}, ${p.age}</h1><div class="meta mut" style="margin-top:6px">${ic('pin', 15)}<span>${esc(p.city)}</span></div></div><button class="btn pri sm npost" data-act="go" data-v="upload">${ic('plus', 16, 2.6)}New post</button></div>
+<div class="kv"><div><b>${p.postCount + p.premiumCount}</b><span>Posts</span></div><div><b>${S.subscribers}</b><span>${S.subscribers === 1 ? 'Subscriber' : 'Subscribers'}</span></div></div>
 <button class="card earn" data-act="go" data-v="earnings"><span class="t"><span class="lab">Earned this month</span><span class="big">${usd(earnedM)}</span></span><span class="k"><b>${coll.length}</b><span>${coll.length === 1 ? 'collector' : 'collectors'}</span></span>${ic('chev', 18)}</button>
 ${p.customOn || pending ? `<button class="rowb in" data-act="go" data-v="requests">${ic('spark')}<span>Custom requests</span>${pending ? `<b class="cntw">${pending} to deliver</b>` : '<span class="sm mut" style="flex:none">None waiting</span>'}${ic('chev', 18)}</button>` : ''}
 <div class="avrow"><span class="t"><b>Available</b><span class="sm mut">${on ? `Showing in Available and on the map${np > 1 ? ` at ${np} places` : ''} until ` + esc(fmtTime(p.availableUntil)) : pOn ? 'Switch on to show in Available and on the map for 4 hours' : `Part of the premium account, from ${usd(PLAN_USD().week.usd)} a week`}</span></span><button class="sw" role="switch" aria-checked="${on}" aria-label="Available" data-act="avail"><i></i></button></div>
@@ -1323,7 +1297,6 @@ ${p.customOn || pending ? `<button class="rowb in" data-act="go" data-v="request
 <button class="rowb in" data-act="plan">${ic('spark')}<span>Premium account</span><span class="sm mut" style="flex:none">${pOn ? esc(subLine(psub)) : 'Not active'}</span>${ic('chev', 18)}</button>
 <div class="row2"><button class="btn sec" data-act="go" data-v="setup">Edit profile</button><button class="btn sec" data-act="profile" data-pid="${esc(S.uid)}">Preview</button></div></div>
 <div class="hd2"><h2>My posts</h2><span class="sm mut">${p.postCount} public, ${p.premiumCount} premium</span></div>
-<div class="pad16"><button class="btn pri wide" data-act="go" data-v="upload">${ic('plus', 18, 2.4)}New post</button></div>
 ${p.posts.length ? `<div class="tline">${p.posts.map(x => postHtml(p, x, true)).join('')}</div>` : '<p class="mut pad">Nothing posted yet. Posts show on your profile below your details, as public or premium.</p>'}<div style="height:24px"></div></div>${navHtml('me')}`);
     };
     render(true);

@@ -122,9 +122,6 @@ p{margin:0}
 .ftabs button.on{color:#fff;font-weight:700;text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:9px}
 .fdot{position:absolute;top:9px;right:9px;width:8px;height:8px;border-radius:50%;background:var(--go)}
 .mute{position:absolute;top:96px;right:10px;z-index:3;background:rgba(11,11,13,.62)}
-.pop{position:absolute;left:50%;top:42%;width:120px;height:120px;margin:-60px 0 0 -60px;color:#fff;pointer-events:none;filter:drop-shadow(0 4px 16px rgba(0,0,0,.4));animation:pop .8s ease-out forwards}
-.pop svg{width:100%;height:100%}
-@keyframes pop{0%{transform:scale(.4);opacity:0}25%{transform:scale(1.08);opacity:1}70%{opacity:1}100%{transform:scale(1);opacity:0}}
 .empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:32px;text-align:center;color:var(--mut)}
 .empty h2{color:var(--ink);font-size:23px}
 .ov{position:absolute;inset:0;z-index:20;background:rgba(0,0,0,.62);display:flex;align-items:flex-end;animation:fade .18s ease-out}
@@ -298,7 +295,7 @@ p{margin:0}
 .msg h2{font-size:22px}
 .spin{width:28px;height:28px;border-radius:50%;border:3px solid #2e2e35;border-top-color:#fff;animation:sp .9s linear infinite}
 @keyframes sp{to{transform:rotate(360deg)}}
-@media(prefers-reduced-motion:reduce){.pop{animation:none}.ov,.toast{animation:none}.sw i{transition:none}.spin{animation-duration:3s}}
+@media(prefers-reduced-motion:reduce){.ov,.toast{animation:none}.sw i{transition:none}.spin{animation-duration:3s}}
 
 /* ---- production additions ---- */
 #app:empty{display:flex;align-items:center;justify-content:center}
@@ -369,3 +366,10 @@ p{margin:0}
 .avc .ini{font-size:26px}
 .avb{display:flex;flex-direction:column;align-items:flex-start;gap:8px}
 .avb .btn{height:42px;font-size:15px}
+/* Creator's name row: name, age and city on the left, New post on the far right */
+.nrow{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.nrow .nmb{min-width:0}
+.nrow .pn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.npost{flex:none;border-radius:999px;gap:6px}
+/* Profile cover shows which background item is in focus */
+.cov .segs{top:6px;z-index:2}

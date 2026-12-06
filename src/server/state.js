@@ -58,12 +58,10 @@ export async function buildState(sessionUser) {
   // The app shows dollar prices with their bitcoin amount at this rate. It doesn't wait long for a refresh,
   // and never more than 2.5 s even with no stored rate (payments then stay paused in the app until one arrives).
   const rateP = Promise.race([btcUsd({ waitMs: 300 }), new Promise((r) => setTimeout(r, 2500, null))]).catch(() => null);
-  const [blocksR, myColR, colMeR, myLikesR, likesMeR, buysR, salesR, msgsR, readsR, walletR, delivR, subsR, subscribersR] = await Promise.all([
+  const [blocksR, myColR, colMeR, buysR, salesR, msgsR, readsR, walletR, delivR, subsR, subscribersR] = await Promise.all([
     q('select blocker_id, blocked_id from blocks where blocker_id = $1 or blocked_id = $1', [uid]),
     q('select profile_id, created_at from collects where collector_id = $1', [uid]),
     q('select collector_id, created_at from collects where profile_id = $1', [uid]),
-    q('select profile_id, created_at from likes where liker_id = $1', [uid]),
-    q('select liker_id, created_at from likes where profile_id = $1', [uid]),
     q('select id, seller_id, kind, amount_sats, usd_cents, note, media_type, renewal, created_at from purchases where buyer_id = $1 order by created_at', [uid]),
     q('select id, buyer_id, kind, amount_sats, usd_cents, note, media_type, renewal, created_at from purchases where seller_id = $1 order by created_at', [uid]),
     q(
@@ -128,7 +126,7 @@ export async function buildState(sessionUser) {
   const delivRows = delivR.rows;
   const delivIds = delivRows.map((d) => d.purchase_id);
 
-  const [mediaR, likeCountR, dmediaR, placesR, postsR, postCountR] = await Promise.all([
+  const [mediaR, dmediaR, placesR, postsR, postCountR] = await Promise.all([
     pids.length
       ? q(
           `select m.id, m.owner_id, m.kind, m.pathname, m.url, m.seed, m.caption, m.tier, m.position, m.created_at, m.placement
@@ -138,9 +136,6 @@ export async function buildState(sessionUser) {
             order by m.owner_id, m.position, m.created_at`,
           [pids]
         )
-      : { rows: [] },
-    pids.length
-      ? q('select profile_id, count(*)::int as n from likes where profile_id = any($1::text[]) group by profile_id', [pids])
       : { rows: [] },
     delivIds.length
       ? q(
@@ -211,7 +206,6 @@ export async function buildState(sessionUser) {
     postsBy.set(row.owner_id, list);
   }
   const postCount = new Map(postCountR.rows.map((r) => [r.owner_id, r]));
-  const likeCount = new Map(likeCountR.rows.map((r) => [r.profile_id, r.n]));
   const placesBy = new Map();
   for (const r of placesR.rows) {
     const list = placesBy.get(r.user_id) || [];
@@ -250,7 +244,6 @@ export async function buildState(sessionUser) {
     places: p.user_id === uid || available ? placesBy.get(p.user_id) || [] : [],
     createdAt: ms(p.created_at),
     updatedAt: ms(p.updated_at),
-    likes: likeCount.get(p.user_id) || 0,
     hidden: p.user_id === uid ? !!p.hidden_at : false,
     };
   });
@@ -294,7 +287,6 @@ export async function buildState(sessionUser) {
 
   const pair = (rows, key) => rows.filter((r) => visible(r[key])).map((r) => [r[key], ms(r.created_at)]);
   const collectors = pair(colMeR.rows, 'collector_id');
-  const likesOnMe = pair(likesMeR.rows, 'liker_id');
 
   // Display names for people without a visible profile (collectors, buyers, people who messaged).
   const known = new Set(pids);
@@ -303,7 +295,6 @@ export async function buildState(sessionUser) {
     if (id && !known.has(id) && id !== uid) need.add(id);
   };
   collectors.forEach(([id]) => want(id));
-  likesOnMe.forEach(([id]) => want(id));
   sales.forEach((s) => want(s.buyer));
   buys.forEach((b) => want(b.pid));
   Object.keys(threads).forEach((k) => want(k));
@@ -363,8 +354,6 @@ export async function buildState(sessionUser) {
     profiles,
     myCollects: myColR.rows.filter((r) => visible(r.profile_id)).map((r) => [r.profile_id, ms(r.created_at)]),
     collectors,
-    myLikes: myLikesR.rows.filter((r) => visible(r.profile_id)).map((r) => [r.profile_id, ms(r.created_at)]),
-    likesOnMe,
     buys,
     sales,
     delivTo,

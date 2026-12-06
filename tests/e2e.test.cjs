@@ -115,7 +115,10 @@ async function signup(page, role, name, email) {
       await A.locator('h1', { hasText: 'Set up your profile' }).waitFor();
     });
 
-    await step('creator uploads a photo and a video, adds art, sets tiers', async () => {
+    await step('creator adds a profile photo, then background photos and a video', async () => {
+      await A.locator('#avc .ini').waitFor();
+      await A.locator('#afile').setInputFiles(path.join(FIX, 'photo.jpg'));
+      await A.locator('#avc img').waitFor({ timeout: 20000 });
       await A.locator('#sfile').setInputFiles([path.join(FIX, 'photo.jpg'), path.join(FIX, 'clip.webm')]);
       await A.locator('#slots .tile img').first().waitFor({ timeout: 20000 });
       await A.locator('#slots .tile video').first().waitFor({ timeout: 20000 });
@@ -123,8 +126,8 @@ async function signup(page, role, name, email) {
       await A.locator('section >> button[data-s="art"]').click();
       const tiles = A.locator('#slots .tile:not(.add)');
       if ((await tiles.count()) !== 3) throw new Error('expected 3 tiles, got ' + (await tiles.count()));
-      await A.locator('#slots [data-s="tier"]').nth(2).click();
-      await A.locator('#slots .tierb.prem').waitFor();
+      await tiles.first().locator('.cvt', { hasText: 'Cover' }).waitFor();
+      if (await A.locator('#slots [data-s="tier"]').count()) throw new Error('background media should have no public/premium switch');
       // The uploaded photo must have been downscaled and stripped of EXIF location data.
       const stats = await (await fetch(MOCK + '/__stats')).json();
       const jpgs = stats.pathnames.filter((p) => p.endsWith('.jpg'));
@@ -163,6 +166,8 @@ async function signup(page, role, name, email) {
       await A.locator('#ssave').click();
       await toast(A, /You’re live/);
       await A.locator('.pn', { hasText: aName }).waitFor();
+      await A.locator('.pav img').waitFor();
+      await A.locator('.cov img').waitFor();
       await shot(A, '03-creator-me');
     });
 
@@ -231,16 +236,30 @@ async function signup(page, role, name, email) {
       await A.locator('.avrow', { hasText: 'at 2 places' }).waitFor();
     });
 
-    await step('creator adds a premium post with caption', async () => {
+    await step('creator writes a text post, then a premium post with photos and a video', async () => {
+      await A.locator('[data-act="go"][data-v="upload"]').click();
+      await A.locator('#upost[disabled]').waitFor();
+      await A.locator('#utext').fill('Hello from Porto.\nNew work this week.');
+      await A.locator('#uleft', { hasText: '243 characters left · 0 of 4 photos or videos' }).waitFor();
+      await A.locator('#upost:not([disabled])').click();
+      await toast(A, /^Posted$/);
+      await A.locator('.post .ptx', { hasText: 'Hello from Porto.' }).waitFor();
       await A.locator('[data-act="go"][data-v="upload"]').click();
       await A.locator('#tiers [data-v="premium"]').click();
       await A.locator('#ufile').setInputFiles(path.join(FIX, 'clip.mp4'));
       await A.locator('.prev .tile').first().waitFor();
       await A.locator('.col button[data-s="art"]').click();
-      await A.locator('#ucap').fill('Studio day');
+      await A.locator('.col button[data-s="art"]').click();
+      await A.locator('#utext').fill('Studio day');
+      await shot(A, '03c-new-post');
       await A.locator('#upost').click();
-      await toast(A, /Posted 2 to premium/);
-      await A.locator('.hd2', { hasText: '2 public, 3 premium' }).waitFor();
+      await toast(A, /Posted to premium/);
+      await A.locator('.hd2', { hasText: '1 public, 1 premium' }).waitFor();
+      const prem = A.locator('.post', { hasText: 'Studio day' });
+      await prem.locator('.pmt', { hasText: 'Premium' }).waitFor();
+      await prem.locator('.pg.n3 .pgi').nth(2).waitFor();
+      await prem.locator('.pg.n3 .pgi video').waitFor({ state: 'attached' });
+      await shot(A, '03d-my-posts');
     });
 
     await step('collector signs up and sees the creator first in the feed', async () => {
@@ -251,7 +270,7 @@ async function signup(page, role, name, email) {
       aId = await first.getAttribute('data-pid');
       await first.locator('.bio', { hasText: 'Painter <b>not bold</b> & tea lover' }).waitFor();
       await first.locator('.av', { hasText: 'Available now' }).waitFor();
-      await first.locator('.pm', { hasText: '3 premium' }).waitFor();
+      await first.locator('.pm', { hasText: '1 premium' }).waitFor();
       await shot(B, '04-feed');
     });
 
@@ -282,9 +301,16 @@ async function signup(page, role, name, email) {
       await B.locator(`.slide[data-pid="${aId}"] .lnk`).click();
       await B.locator('.pn', { hasText: aName }).waitFor();
       await B.locator('.kv', { hasText: '1Likes' }).waitFor();
+      await B.locator('.kv', { hasText: '2Posts' }).waitFor();
+      await B.locator('.pav img').waitFor();
+      await B.locator('.ptabs [data-v="Posts"][aria-selected="true"]').waitFor();
+      await B.locator('.post .ptx', { hasText: 'New work this week.' }).waitFor();
+      await shot(B, '05a-profile-posts');
       await B.locator('.ptabs [data-v="Premium"]').click();
-      await B.locator('.tile.lkph').first().waitFor();
-      if ((await B.locator('.tile.lkph').count()) !== 3) throw new Error('expected 3 locked tiles');
+      await B.locator('.post .plk').first().waitFor();
+      if ((await B.locator('.post .plk').count()) !== 1) throw new Error('expected 1 locked premium post');
+      await B.locator('.plk', { hasText: '2 photos and 1 video · Subscribe to see it' }).waitFor();
+      if (await B.locator('.post', { hasText: 'Studio day' }).count()) throw new Error('locked premium text is visible');
       await shot(B, '05-profile-locked');
     });
 
@@ -303,14 +329,15 @@ async function signup(page, role, name, email) {
       await B.locator('.sheet .rcpt', { hasText: '$10' }).filter({ hasText: /₿0\.0001(?!\d)/ }).waitFor();
       await shot(B, '06-unlocked');
       await B.locator('.sheet [data-act="profile"][data-tab="Premium"]').click();
-      await B.locator('.g3 .tile[data-sc="premium"]').first().waitFor();
-      if ((await B.locator('.g3 .tile[data-sc="premium"]').count()) !== 3) throw new Error('premium tiles not visible');
+      await B.locator('.post', { hasText: 'Studio day' }).locator('.pgi').first().waitFor();
+      if ((await B.locator('.post .pgi[data-sc^="post:"]').count()) !== 3) throw new Error('premium photos not visible');
       await B.locator(`[data-act="subman"][data-pid="${aId}"]`, { hasText: 'Renews' }).waitFor();
     });
 
     await step('viewer opens premium media and steps through', async () => {
-      await B.locator('.g3 .tile[data-sc="premium"]').first().click();
+      await B.locator('.post .pgi[data-sc^="post:"]').first().click();
       await B.locator('.vw .bar', { hasText: 'Premium · 1 of 3' }).waitFor();
+      await B.locator('.vw .cap', { hasText: 'Studio day' }).waitFor();
       await B.locator('.vw .tz.r').click();
       await B.locator('.vw .bar', { hasText: '2 of 3' }).waitFor();
       await B.locator('.vw [data-act="vclose"]').click();
@@ -540,14 +567,15 @@ async function signup(page, role, name, email) {
       await A.locator('nav.tabs').waitFor();
     });
 
-    await step('creator deletes a post from the viewer', async () => {
+    await step('creator deletes a post from their timeline', async () => {
       await tab(A, 'me');
-      const before = await A.locator('.g3 .tile[data-sc="all"]').count();
-      await A.locator('.g3 .tile[data-sc="all"]').last().click();
-      await A.locator('.vw [data-act="vdel"]').click();
-      await A.locator('.vw [data-act="vdel"]', { hasText: 'Tap again' }).click();
+      const before = await A.locator('.post').count();
+      const post = A.locator('.post', { hasText: 'Hello from Porto.' });
+      await post.locator('[data-act="pdel"]').click();
+      await post.locator('[data-act="pdel"]', { hasText: 'Tap again to delete' }).click();
       await toast(A, /Post deleted/);
-      await A.waitForFunction((n) => document.querySelectorAll('.g3 .tile[data-sc="all"]').length === n - 1, before);
+      await A.waitForFunction((n) => document.querySelectorAll('.post').length === n - 1, before);
+      await A.locator('.hd2', { hasText: '0 public, 1 premium' }).waitFor();
     });
 
     await step('collector deletes their account', async () => {

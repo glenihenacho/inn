@@ -7,7 +7,7 @@ export function start(root) {
   started = true;
   const app = root;
 
-  const FEE = 0.2, MAXMEDIA = 12, MB = 1024 * 1024;
+  const FEE = 0.2, MAXMEDIA = 12, MAXPOST = 4, POST_MAX = 280, MB = 1024 * 1024;
   // Prices are US dollars in whole cents. Payments, balances and earnings are whole satoshis
   // (1 BTC = 100,000,000 sats), paid at the live BTC/USD rate. Limits mirror src/server/money.js.
   const SATS = 1e8, PRICE_MIN = 100, PRICE_MAX = 50000, CUSTOM_MAX = 100000, WALLET_CAP = 5000000, MAX_PLACES = 4;
@@ -131,19 +131,32 @@ export function start(root) {
       return {t, id: typeof m.id === 'string' ? m.id : null, seed: Math.abs(Math.floor(+m.seed || 0)), at: +m.at || 0, cap: str(m.cap, 140), tier: m.tier === 'premium' ? 'premium' : 'public', url: typeof m.url === 'string' ? m.url : null, locked: m.locked === true};
     }).filter(Boolean);
   }
+  function normPosts(arr) {
+    return (Array.isArray(arr) ? arr : []).slice(0, 60).filter(x => x && typeof x.id === 'string').map(x => ({
+      id: x.id, at: +x.at || 0, tier: x.tier === 'premium' ? 'premium' : 'public', locked: x.locked === true,
+      text: typeof x.text === 'string' ? x.text.replace(/\r\n?/g, '\n').trim().slice(0, POST_MAX) : '', media: normMedia(x.media, MAXPOST)}));
+  }
   function normProfile(p) {
     const pos = p.pos && typeof p.pos === 'object' ? p.pos : {};
     return {id: String(p.id), name: str(p.name, 40) || 'Someone', age: clamp(parseInt(p.age, 10), 18, 99, 18), city: str(p.city, 40), bio: str(p.bio, 220),
       interests: (Array.isArray(p.interests) ? p.interests : []).filter(x => typeof x === 'string' && x.trim()).slice(0, 5).map(x => x.trim().slice(0, 24)),
       premiumPrice: clamp(Math.round(+p.premiumPrice), PRICE_MIN, PRICE_MAX, PREM_DEF), msgPrice: clamp(Math.round(+p.msgPrice), 0, PRICE_MAX, 0),
       customOn: p.customOn === true, customPrice: clamp(Math.round(+p.customPrice), PRICE_MIN, CUSTOM_MAX, CUS_DEF), media: normMedia(p.media),
+      avatar: normMedia(p.avatar ? [p.avatar] : [], 1)[0] || null, posts: normPosts(p.posts),
+      postCount: Math.max(0, Math.floor(+p.postCount || 0)), premiumCount: Math.max(0, Math.floor(+p.premiumCount || 0)),
       availableUntil: +p.availableUntil || 0, availableSince: +p.availableSince || 0, sample: p.sample === true,
       pos: {x: clamp(+pos.x, .08, .92, .5), y: clamp(+pos.y, .1, .58, .3)}, createdAt: +p.createdAt || 0, updatedAt: +p.updatedAt || 0,
       likes: Math.max(0, Math.floor(+p.likes || 0)), hidden: p.hidden === true,
       places: (Array.isArray(p.places) ? p.places : []).filter(l => l && l.id).slice(0, 8).map(l => { const q = l.pos && typeof l.pos === 'object' ? l.pos : {}; return {id: String(l.id), name: str(l.name, 40) || 'A place', pos: {x: clamp(+q.x, .08, .92, .5), y: clamp(+q.y, .1, .58, .3)}}; })};
   }
-  const pub = p => p.media.filter(m => m.tier !== 'premium');
-  const prem = p => p.media.filter(m => m.tier === 'premium');
+  // A profile has a separate avatar, a background (media: the full-screen photos and videos in the feed and on the
+  // profile cover, always public) and posts (text with up to four photos or videos, public or premium).
+  const pub = p => p.media;
+  const pubPosts = p => p.posts.filter(x => x.tier !== 'premium');
+  const premPosts = p => p.posts.filter(x => x.tier === 'premium');
+  const postOf = (pid, id) => { const p = S.profiles.get(pid); return p ? p.posts.find(x => x.id === id) || null : null; };
+  const snip = (t, n) => { const v = String(t || '').replace(/\s+/g, ' ').trim(); return v.length > n ? v.slice(0, n - 1).trimEnd() + '…' : v; };
+  const mcount = ms => { const v = ms.filter(m => m.t === 'video').length, ph = ms.length - v; return [ph ? `${ph} ${ph === 1 ? 'photo' : 'photos'}` : '', v ? `${v} ${v === 1 ? 'video' : 'videos'}` : ''].filter(Boolean).join(' and '); };
 
   // ---- server state ---------------------------------------------------------------------------
   const maxId = list => list.reduce((n, m) => Math.max(n, +m.id || 0), 0);
@@ -202,7 +215,7 @@ export function start(root) {
   const avNow = p => !!p && p.availableUntil > now();
   const hasProfile = () => !!S.uid && S.profiles.has(S.uid);
   const nameOf = id => !id ? 'A deleted account' : (S.profiles.get(id) || {}).name || S.names[id] || 'Someone';
-  function thumbOf(id) { const p = S.profiles.get(id); if (p && p.media.length) { const u = pub(p); return mediaHtml(u[1] || u[0] || p.media[0]); } return `<span class="ini">${initials(nameOf(id))}</span>`; }
+  function thumbOf(id) { const p = S.profiles.get(id); if (p && (p.avatar || p.media.length)) return mediaHtml(p.avatar || p.media[0]); return `<span class="ini">${initials(nameOf(id))}</span>`; }
   const AVAIL = '<span class="av"><i></i>Available now</span>';
   const subOf = (kind, pid) => S.subs.find(x => x.kind === kind && (kind === 'plan' || x.pid === pid)) || null;
   const subActive = x => !!x && x.end > now();
@@ -236,8 +249,7 @@ export function start(root) {
       const p = S.profiles.get(c.pid);
       if (!p) continue;
       if (avNow(p)) out.push({k: 'avail', pid: c.pid, at: Math.max(p.availableSince, c.at)});
-      const open = premiumOpen(c.pid);
-      for (const m of p.media) if (m.at > c.at && (m.tier !== 'premium' || open)) out.push({k: 'post', pid: c.pid, at: m.at, m});
+      for (const x of p.posts) if (x.at > c.at && !x.locked) out.push({k: 'post', pid: c.pid, at: x.at, post: x});
     }
     for (const b of myBuys()) if (b.kind === 'custom') { const dv = delivTo(b.pid, b.id); if (dv) out.push({k: 'deliv', pid: b.pid, at: dv.at, b}); }
     return out.sort((a, b) => b.at - a.at).slice(0, 80);
@@ -430,10 +442,10 @@ export function start(root) {
     }
   }
   const pickerControls = id => (S.config.storage ? `<label class="btn sec wide" for="${id}">${ic('image')}Choose photos or videos</label><input class="vh" type="file" id="${id}" accept="${ACCEPT}" multiple tabindex="-1">` : '<p class="note">Photo and video uploads aren’t switched on yet. You can add sample art for now.</p>') + `<button type="button" class="btn gh" data-s="art">${ic('plus', 18)}Add sample art instead</button>`;
-  function picker(el, items, max, onChange) {
+  function picker(el, items, max, onChange, empty = '<p class="mut">Pick one or more photos or videos.</p>') {
     const pv = el.querySelector('.prev');
     const draw = () => {
-      pv.innerHTML = items.length ? items.map((x, i) => `<div class="tile">${x.art != null ? art(x.art) : x.t === 'video' ? `<video src="${esc(x.url)}" muted playsinline preload="metadata"></video>` : `<img src="${esc(x.url)}" alt="">`}<span class="n">${i + 1}</span><button type="button" class="rm" data-s="rm" data-i="${i}" aria-label="Remove">${ic('close', 15, 2.6)}</button></div>`).join('') : '<p class="mut">Pick one or more photos or videos.</p>';
+      pv.innerHTML = items.length ? items.map((x, i) => `<div class="tile">${x.art != null ? art(x.art) : x.t === 'video' ? `<video src="${esc(x.url)}" muted playsinline preload="metadata"></video>` : `<img src="${esc(x.url)}" alt="">`}<span class="n">${i + 1}</span><button type="button" class="rm" data-s="rm" data-i="${i}" aria-label="Remove">${ic('close', 15, 2.6)}</button></div>`).join('') : empty;
       if (onChange) onChange();
     };
     el.addEventListener('click', e => {
@@ -504,15 +516,14 @@ export function start(root) {
     if (sc.startsWith('dlv:')) { const d = pid === S.uid ? delivItem(sc.slice(4)) : null; return d ? d.media : []; }
     if (!p) return [];
     if (sc === 'public') return pub(p);
-    if (sc === 'premium') return premiumOpen(pid) ? prem(p).filter(m => !m.locked) : [];
-    if (sc === 'all') return pid === S.uid ? p.media : [];
+    if (sc.startsWith('post:')) { const x = postOf(pid, sc.slice(5)); return x && !x.locked ? x.media : []; }
     return [];
   }
   let VW = null;
   function openViewer(pid, sc, i) {
     closeViewer();
     const list = scopeList(pid, sc);
-    if (!list[i]) { if (sc === 'premium') openBuy(pid, 'premium'); return; }
+    if (!list[i]) { const x = sc.startsWith('post:') ? postOf(pid, sc.slice(5)) : null; if (x && x.locked) openBuy(pid, 'premium'); return; }
     const el = document.createElement('div'); el.className = 'vw'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Photo or video');
     app.appendChild(el); VW = {el, pid, sc, i, arm: false}; drawViewer();
   }
@@ -521,11 +532,11 @@ export function start(root) {
     const list = scopeList(VW.pid, VW.sc);
     if (!list.length) return closeViewer();
     VW.i = Math.min(VW.i, list.length - 1);
-    const m = list[VW.i], own = VW.pid === S.uid && VW.sc === 'all';
-    const sig = [VW.pid, VW.sc, VW.i, m.id || m.seed, m.url, VW.arm, list.length].join('|');
+    const m = list[VW.i], post = VW.sc.startsWith('post:') ? postOf(VW.pid, VW.sc.slice(5)) : null, cap = post ? post.text : m.cap;
+    const sig = [VW.pid, VW.sc, VW.i, m.id || m.seed, m.url, list.length, cap].join('|');
     if (VW.sig === sig) return;
     VW.sig = sig;
-    VW.el.innerHTML = `<div class="bar"><button class="ib" data-act="vclose" aria-label="Close">${ic('close')}</button><span class="sm mut">${m.tier === 'premium' && !VW.sc.startsWith('custom') ? 'Premium · ' : ''}${VW.i + 1} of ${list.length}</span>${own ? `<button class="btn gh" data-act="vdel">${VW.arm ? 'Tap again to delete' : 'Delete'}</button>` : '<span style="width:44px"></span>'}</div><div class="md">${mediaHtml(m, {play: true})}<button class="tz l" data-act="vstep" data-d="-1" aria-label="Previous"></button><button class="tz r" data-act="vstep" data-d="1" aria-label="Next"></button></div>${m.cap ? `<p class="cap">${esc(m.cap)}</p>` : ''}`;
+    VW.el.innerHTML = `<div class="bar"><button class="ib" data-act="vclose" aria-label="Close">${ic('close')}</button><span class="sm mut">${post && post.tier === 'premium' ? 'Premium · ' : ''}${VW.i + 1} of ${list.length}</span><span style="width:44px"></span></div><div class="md">${mediaHtml(m, {play: true})}<button class="tz l" data-act="vstep" data-d="-1" aria-label="Previous"></button><button class="tz r" data-act="vstep" data-d="1" aria-label="Next"></button></div>${cap ? `<p class="cap">${esc(cap)}</p>` : ''}`;
     const v = VW.el.querySelector('video');
     if (v) { v.controls = true; v.muted = S.muted; }
   }
@@ -534,16 +545,26 @@ export function start(root) {
     if (!VW) return;
     const list = scopeList(VW.pid, VW.sc), n = VW.i + d;
     if (n < 0 || n >= list.length) return;
-    VW.i = n; VW.arm = false; drawViewer();
+    VW.i = n; drawViewer();
   }
-  async function delViewer() {
-    if (!VW || VW.pid !== S.uid || VW.sc !== 'all') return;
-    if (!VW.arm) { VW.arm = true; drawViewer(); return; }
-    const p = S.profiles.get(S.uid), m = p && p.media[VW.i];
-    if (!m) return closeViewer();
-    if (m.tier !== 'premium' && pub(p).length < 2) { toast('Keep at least one public post on your profile.'); VW.arm = false; drawViewer(); return; }
-    closeViewer();
-    if (await mutate('media/delete', {id: m.id})) toast('Post deleted');
+
+  // ---- posts: text with up to four photos or videos, laid out in a rounded grid below the text ---------------
+  let pdelArm = '', pdelT = 0;
+  function postHtml(p, x, own) {
+    const n = x.media.length, isPrem = x.tier === 'premium';
+    const del = own ? `<button class="pdel${pdelArm === x.id ? ' arm' : ''}" data-act="pdel" data-id="${esc(x.id)}">${pdelArm === x.id ? 'Tap again to delete' : 'Delete'}</button>` : '';
+    const head = `<div class="phd"><b>${esc(p.name)}</b><span class="mut">· ${esc(ago(x.at))}</span>${isPrem ? `<span class="pmt">${ic('lock', 11, 2.6)}Premium</span>` : ''}${del}</div>`;
+    const body = x.locked
+      ? `<button class="plk" data-act="buy" data-pid="${esc(p.id)}" data-k="premium">${ic('lock', 20, 2.2)}<span><b>Premium post</b><small>${n ? esc(mcount(x.media)) + ' · ' : ''}Subscribe to see it</small></span></button>`
+      : (x.text ? `<p class="ptx">${esc(x.text)}</p>` : '') + (n ? `<div class="pg n${n}">${x.media.map((m, i) => `<button class="pgi" data-act="view" data-pid="${esc(p.id)}" data-sc="post:${esc(x.id)}" data-i="${i}" aria-label="Open ${m.t === 'video' ? 'video' : 'photo'} ${i + 1} of ${n}">${mediaHtml(m)}${m.t === 'video' ? `<span class="vi">${ic('play', 14)}</span>` : ''}</button>`).join('')}</div>` : '');
+    return `<article class="post" data-post="${esc(x.id)}"><span class="pav2">${thumbOf(p.id)}</span><div class="pc2">${head}${body}</div></article>`;
+  }
+  const postsSig = p => p.posts.map(x => x.id + (x.locked ? 'L' : '') + x.text.length + ':' + x.media.map(m => m.url || m.seed).join('.')).join(',') + (p.avatar ? (p.avatar.id || p.avatar.seed) + (p.avatar.url || '') : '') + pdelArm;
+  async function delPost(id) {
+    clearTimeout(pdelT);
+    if (pdelArm !== id) { pdelArm = id; changed(); pdelT = setTimeout(() => { pdelArm = ''; changed(); }, 4000); return; }
+    pdelArm = ''; changed();
+    if (await mutate('posts/delete', {id})) toast('Post deleted');
   }
 
   function navHtml(on) {
@@ -594,7 +615,7 @@ export function start(root) {
   }
 
   function slideHtml(p) {
-    const L = pub(p), i = Math.min(S.mIdx[p.id] || 0, L.length - 1), n = prem(p).length;
+    const L = pub(p), i = Math.min(S.mIdx[p.id] || 0, L.length - 1), n = p.premiumCount;
     return `<section class="slide" data-pid="${esc(p.id)}" aria-label="${esc(p.name)}"><div class="md">${mediaHtml(L[i])}</div><div class="st"></div><div class="sh"></div>
 <div class="segs">${L.length > 1 ? L.map((_, j) => `<i class="${j === i ? 'on' : ''}"></i>`).join('') : ''}</div>${p.sample ? '<span class="tag">Sample profile</span>' : ''}
 <button class="tz l" data-act="tap" data-d="-1" aria-label="Previous photo or video"></button><button class="tz r" data-act="tap" data-d="1" aria-label="Next photo or video. Double-tap to like."></button>
@@ -671,7 +692,7 @@ ${S.wallet.balance < sats ? `<div class="col" style="gap:8px"><span class="lab">
     if (b) return `<div class="grab"></div><div class="okc">${ic('check', 30, 3)}</div><h3 class="ctr">${kind === 'premium' ? 'Premium unlocked' : 'Messaging unlocked'}</h3><p class="mut ctr">${kind === 'premium' ? `All of ${esc(p.name)}’s premium posts are yours to see, including new ones.` : `You can message ${esc(p.name)} any time.`}</p>${receipt(b)}${kind === 'premium' ? `<button class="btn pri wide" data-act="profile" data-pid="${esc(pid)}" data-tab="Premium">See premium posts</button>` : `<button class="btn pri wide" data-act="chat" data-pid="${esc(pid)}">Send a message</button>`}<button class="btn gh wide" data-act="close">Done</button>`;
     const price = p.msgPrice, sats = toSats(price);
     const perks = [`Message ${esc(p.name)} directly`, 'One payment opens the conversation', `${esc(p.name)} can reply any time`];
-    return `<div class="grab"></div><div class="who"><span class="th t56">${mediaHtml(L[1] || L[0])}</span><span><h3>Unlock messaging</h3><span class="sm mut">${esc(p.name)}, ${p.age}, ${esc(p.city)}</span></span></div>
+    return `<div class="grab"></div><div class="who"><span class="th t56">${thumbOf(p.id)}</span><span><h3>Unlock messaging</h3><span class="sm mut">${esc(p.name)}, ${p.age}, ${esc(p.city)}</span></span></div>
 <div class="price"><span class="big">${usdC(price)}</span><span class="mut">one-time, paid in bitcoin</span></div>
 <ul class="perks">${perks.map(x => `<li>${ic('check', 18, 2.6)}${x}</li>`).join('')}</ul>
 ${sats ? payBlock(sats, price) : NORATE}
@@ -679,11 +700,11 @@ ${sats ? payBlock(sats, price) : NORATE}
 <button class="btn gh wide" data-act="close">Not now</button>${FINE}`;
   }
   function premiumSheet(pid, p, L, b) {
-    const x = subOf('premium', pid), n = prem(p).length;
+    const x = subOf('premium', pid), n = p.premiumCount;
     if (subActive(x) && x.autoRenew) return `<div class="grab"></div><div class="okc">${ic('check', 30, 3)}</div><h3 class="ctr">You’re subscribed</h3><p class="mut ctr">All of ${esc(p.name)}’s premium posts are yours to see while you’re subscribed. Renews ${fD.format(x.end)} for ${x.usd != null ? usd(x.usd) : money(x.price)} in bitcoin from your wallet. Cancel anytime.</p>${b ? receipt(b) : ''}<button class="btn pri wide" data-act="profile" data-pid="${esc(pid)}" data-tab="Premium">See premium posts</button><button class="btn gh wide" data-act="close">Done</button>`;
     const price = p.premiumPrice, resume = subActive(x), sats = toSats(price), short = !sats || S.wallet.balance < sats;
     const perks = [`${n} premium ${n === 1 ? 'post' : 'posts'} now`, 'Everything they add to premium while you’re subscribed', 'Renews monthly in bitcoin from your wallet. Cancel anytime'];
-    return `<div class="grab"></div><div class="who"><span class="th t56">${mediaHtml(L[1] || L[0])}</span><span><h3>Subscribe to premium</h3><span class="sm mut">${esc(p.name)}, ${p.age}, ${esc(p.city)}</span></span></div>
+    return `<div class="grab"></div><div class="who"><span class="th t56">${thumbOf(p.id)}</span><span><h3>Subscribe to premium</h3><span class="sm mut">${esc(p.name)}, ${p.age}, ${esc(p.city)}</span></span></div>
 <div class="price"><span class="big">${usdC(price)}</span><span class="mut">per month, paid in bitcoin</span></div>
 ${x && !resume && x.reason === 'price_up' ? `<p class="note">The price changed since your last subscription, so it didn’t renew automatically.</p>` : ''}
 <ul class="perks">${perks.map(t => `<li>${ic('check', 18, 2.6)}${t}</li>`).join('')}</ul>
@@ -836,7 +857,7 @@ ${st.err ? `<p class="err" role="alert">${esc(st.err)}</p>` : ''}
       return `<div class="grab"></div><div class="okc">${ic('check', 30, 3)}</div><h3 class="ctr">Request sent</h3><p class="mut ctr">${esc(p.name)} will deliver your custom ${st.mt} to the Custom tab on their profile. Only you can see it there.</p>${b ? receipt(b) : ''}<button class="btn pri wide" data-act="profile" data-pid="${esc(pid)}" data-tab="Custom">View request</button><button class="btn gh wide" data-act="close">Done</button>`;
     }
     const sats = toSats(p.customPrice), short = !sats || S.wallet.balance < sats;
-    return `<div class="grab"></div><div class="who"><span class="th t56">${mediaHtml(L[1] || L[0])}</span><span><h3>Request a custom</h3><span class="sm mut">From ${esc(p.name)}, ${usdC(p.customPrice)} per request, paid in bitcoin</span></span></div>
+    return `<div class="grab"></div><div class="who"><span class="th t56">${thumbOf(p.id)}</span><span><h3>Request a custom</h3><span class="sm mut">From ${esc(p.name)}, ${usdC(p.customPrice)} per request, paid in bitcoin</span></span></div>
 <div class="wrap">${['photo', 'video'].map(v => `<button class="sc${st.mt === v ? ' on' : ''}" data-act="cmt" data-v="${v}" aria-pressed="${st.mt === v}">${v === 'photo' ? 'Photo' : 'Video'}</button>`).join('')}</div>
 <label class="fld" for="cnote">What would you like?<textarea id="cnote" rows="4" maxlength="300" placeholder="Describe the ${st.mt} you’d like. The more specific, the better.">${esc(st.note)}</textarea></label>
 <p class="err">${esc(st.err)}</p>
@@ -1082,38 +1103,41 @@ ${S.uid ? '<p class="fine">You can switch sides any time from Me.</p>' : `<p cla
   }
   V.profile = (el, prm) => {
     const pid = prm.pid;
-    let tab = ['Public', 'Premium', 'Custom'].includes(prm.tab) ? prm.tab : 'Public', sig = '';
+    const tabOf = t => t === 'Public' ? 'Posts' : ['Posts', 'Premium', 'Custom'].includes(t) ? t : 'Posts';
+    let tab = tabOf(prm.tab), sig = '';
     const render = force => {
       const p = S.profiles.get(pid);
       if (!p) { sig = ''; return paint(el, `<div class="hd bk"><button class="ib" data-act="back" aria-label="Back">${ic('back')}</button></div><div class="msg"><h2>Profile not found</h2><p>It may have been removed.</p></div>`); }
-      const own = pid === S.uid, col = isCol(pid), L = pub(p), R = prem(p), open = premiumOpen(pid), psub = own ? null : subOf('premium', pid), mOpen = own || canMessage(pid);
+      const own = pid === S.uid, col = isCol(pid), L = pub(p), PP = pubPosts(p), R = premPosts(p), open = premiumOpen(pid), psub = own ? null : subOf('premium', pid), mOpen = own || canMessage(pid);
       const reqs = own ? [] : myBuys().filter(x => x.kind === 'custom' && x.pid === pid).sort((a, b) => b.at - a.at);
-      const ns = [p.updatedAt, col, likesOf(pid), avNow(p), tab, open, subLine(psub), p.premiumPrice, mOpen, p.places.map(l => l.id).join('.'), p.media.map(m => (m.id || m.seed) + (m.url || '')).join(','), reqs.map(x => x.id + (delivTo(pid, x.id) ? 'd' : '')).join('.')].join();
+      const ns = [p.updatedAt, col, likesOf(pid), avNow(p), tab, open, subLine(psub), p.premiumPrice, mOpen, p.places.map(l => l.id).join('.'), p.media.map(m => (m.id || m.seed) + (m.url || '')).join(','), postsSig(p), p.postCount, p.premiumCount, reqs.map(x => x.id + (delivTo(pid, x.id) ? 'd' : '')).join('.')].join();
       if (ns === sig && !force) return;
       sig = ns;
       let content;
-      if (tab === 'Public') content = L.length ? `<div class="g3">${L.map((m, i) => tileHtml(pid, 'public', m, i)).join('')}</div>` : '<p class="mut pad">No public posts yet.</p>';
+      const latest = (total, shown) => total > shown ? `<p class="fine pad16">Showing the latest ${shown} posts.</p>` : '';
+      if (tab === 'Posts') content = PP.length ? `<div class="tline">${PP.map(x => postHtml(p, x, own)).join('')}</div>${latest(p.postCount, PP.length)}` : `<p class="mut pad">${own ? 'You haven’t posted yet. Posts show here, below your details.' : 'No posts yet.'}</p>`;
       else if (tab === 'Premium') {
-        if (!R.length) content = `<p class="mut pad">${own ? 'You haven’t posted anything to premium yet. Choose Premium when you post.' : 'No premium posts yet.'}</p>`;
-        else if (open) content = (psub ? `<button class="rowb" data-act="subman" data-pid="${esc(pid)}" style="margin:0 16px 12px">${ic('check')}<span>Subscribed</span><span class="sm mut" style="flex:none">${esc(subLine(psub))}</span>${ic('chev', 18)}</button>` : '') + `<div class="g3">${R.map((m, i) => tileHtml(pid, 'premium', m, i)).join('')}</div>`;
-        else content = `<div class="pw"><div class="pwh">${ic('lock', 20)}<b>${R.length} premium ${R.length === 1 ? 'post' : 'posts'}</b></div><p class="mut">Subscribe to see everything ${esc(p.name)} posts as premium. Monthly, cancel anytime.</p><button class="btn pri wide" data-act="buy" data-pid="${esc(pid)}" data-k="premium">Subscribe · ${usdC(p.premiumPrice)}/month</button></div><div class="g3">${R.slice(0, 9).map(() => `<button class="tile lkph" data-act="buy" data-pid="${esc(pid)}" data-k="premium" aria-label="Locked premium post">${ic('lock', 20)}</button>`).join('')}</div>`;
+        const n = p.premiumCount;
+        if (!n) content = `<p class="mut pad">${own ? 'You haven’t posted anything to premium yet. Choose Premium when you post.' : 'No premium posts yet.'}</p>`;
+        else if (open) content = (psub ? `<button class="rowb" data-act="subman" data-pid="${esc(pid)}" style="margin:0 16px 12px">${ic('check')}<span>Subscribed</span><span class="sm mut" style="flex:none">${esc(subLine(psub))}</span>${ic('chev', 18)}</button>` : '') + `<div class="tline">${R.map(x => postHtml(p, x, own)).join('')}</div>${latest(n, R.length)}`;
+        else content = `<div class="pw"><div class="pwh">${ic('lock', 20)}<b>${n} premium ${n === 1 ? 'post' : 'posts'}</b></div><p class="mut">Subscribe to see everything ${esc(p.name)} posts as premium. Monthly, cancel anytime.</p><button class="btn pri wide" data-act="buy" data-pid="${esc(pid)}" data-k="premium">Subscribe · ${usdC(p.premiumPrice)}/month</button></div><div class="tline">${R.map(x => postHtml(p, x, false)).join('')}</div>`;
       } else if (own) {
         content = `<div class="pw">${p.customOn ? `<b>Custom requests are on</b><p class="mut">Collectors can request a photo or video made for them for ${usdC(p.customPrice)}, paid in bitcoin. Requests arrive in Me.</p><button class="btn sec wide" data-act="go" data-v="requests">See requests</button>` : '<b>Custom requests are off</b><p class="mut">Turn them on in Edit profile to take paid requests.</p><button class="btn sec wide" data-act="go" data-v="setup">Edit profile</button>'}</div>`;
       } else {
         content = (p.customOn ? `<div class="pw"><div class="pwh">${ic('spark', 20)}<b>Request a custom</b></div><p class="mut">A photo or video ${esc(p.name)} makes just for you. Only you can see it.</p><div class="price"><span class="big">${usdC(p.customPrice)}</span><span class="mut">per request, paid in bitcoin</span></div><button class="btn pri wide" data-act="custom" data-pid="${esc(pid)}">Request custom</button></div>` : `<p class="mut pad">${esc(p.name)} isn’t taking custom requests right now.</p>`)
           + (reqs.length ? `<div class="sec-t">Your requests</div>${reqs.map(x => reqCard(p, x)).join('')}` : '');
       }
-      paint(el, `<div class="scr"><div class="cov">${mediaHtml(L[0], {play: true})}<button class="ib fl" style="left:10px" data-act="back" aria-label="Back">${ic('back')}</button>${p.sample ? '<span class="tag" style="top:22px;left:64px">Sample profile</span>' : ''}${own ? '' : `<button class="ib fl" style="right:10px" data-act="person" data-uid="${esc(pid)}" aria-label="More options">${ic('more')}</button>`}</div>
-<div class="pb"><div class="pav">${mediaHtml(L[1] || L[0])}</div>
+      paint(el, `<div class="scr"><div class="cov">${mediaHtml(L[0], {play: true})}${L.length ? `<button class="covb" data-act="view" data-pid="${esc(pid)}" data-sc="public" data-i="0" aria-label="Open ${esc(p.name)}’s photos and videos"></button>` : ''}<button class="ib fl" style="left:10px" data-act="back" aria-label="Back">${ic('back')}</button>${p.sample ? '<span class="tag" style="top:22px;left:64px">Sample profile</span>' : ''}${own ? '' : `<button class="ib fl" style="right:10px" data-act="person" data-uid="${esc(pid)}" aria-label="More options">${ic('more')}</button>`}</div>
+<div class="pb"><div class="pav">${thumbOf(p.id)}</div>
 <div><h1 class="pn">${esc(p.name)}, ${p.age}</h1><div class="meta mut" style="margin-top:6px">${ic('pin', 15)}<span>${esc(p.city)}</span>${avNow(p) ? AVAIL : ''}</div>${avNow(p) && p.places.length ? `<p class="sm mut" style="margin-top:6px">Available in ${esc(listJoin([p.city, ...p.places.map(l => l.name)]))}</p>` : ''}</div>
-<div class="kv"><div><b>${p.media.length}</b><span>Posts</span></div><div><b>${likesOf(pid)}</b><span>Likes</span></div></div>
+<div class="kv"><div><b>${p.postCount + p.premiumCount}</b><span>Posts</span></div><div><b>${likesOf(pid)}</b><span>Likes</span></div></div>
 ${p.bio ? `<p class="txt">${esc(p.bio)}</p>` : ''}${p.interests.length ? `<div class="chips">${p.interests.map(x => `<span class="chip">${esc(x)}</span>`).join('')}</div>` : ''}
 ${own ? `<p class="note">This is how collectors see your profile.${p.hidden ? ' It’s hidden from others while a report is reviewed.' : ''}</p>` : `<div class="row2">${col ? `<button class="btn go" data-act="ctoggle" data-pid="${esc(pid)}" aria-pressed="true">${ic('check', 18, 2.6)}Collected</button>` : `<button class="btn pri" data-act="ctoggle" data-pid="${esc(pid)}" aria-pressed="false">${ic('plus', 18, 2.4)}Collect</button>`}<button class="btn sec" data-act="chat" data-pid="${esc(pid)}">${mOpen ? 'Message' : `${ic('lock', 16)}Message · ${usdC(p.msgPrice)}`}</button></div>`}</div>
-<div class="ptabs" role="tablist">${['Public', 'Premium', 'Custom'].map(t => `<button role="tab" aria-selected="${t === tab}" class="${t === tab ? 'on' : ''}" data-act="set" data-v="${t}">${t === 'Premium' && !open && R.length ? ic('lock', 14, 2.4) + ' ' : ''}${t}</button>`).join('')}</div>
+<div class="ptabs" role="tablist">${['Posts', 'Premium', 'Custom'].map(t => `<button role="tab" aria-selected="${t === tab}" class="${t === tab ? 'on' : ''}" data-act="set" data-v="${t}">${t === 'Premium' && !open && p.premiumCount ? ic('lock', 14, 2.4) + ' ' : ''}${t}</button>`).join('')}</div>
 ${content}<div style="height:16px"></div></div>`);
     };
     render(true);
-    return {update: () => render(false), set: v => { tab = v; render(true); }};
+    return {update: () => render(false), set: v => { tab = tabOf(v); render(true); }};
   };
 
   V.map = el => {
@@ -1142,8 +1166,8 @@ ${content}<div style="height:16px"></div></div>`);
     }
     if (a.k === 'deliv') return `<button class="${cls}" data-act="profile" data-pid="${esc(a.pid)}" data-tab="Custom"><span class="th">${thumbOf(a.pid)}</span><span class="t"><span class="a2"><b>${esc(nameOf(a.pid))}</b> delivered your custom ${a.b.mt === 'video' ? 'video' : 'photo'}</span><span class="b">${ago(a.at)}</span></span>${ic('chev', 18)}</button>`;
     if (a.k === 'avail') return `<button class="${cls}" data-act="profile" data-pid="${esc(a.pid)}"><span class="thw"><span class="th">${thumbOf(a.pid)}</span><span class="dot"></span></span><span class="t"><span class="a2"><b>${esc(nameOf(a.pid))}</b> is available now</span><span class="b">${ago(a.at)}</span></span></button>`;
-    const sc = a.m.tier === 'premium' ? 'premium' : 'public', i = scopeList(a.pid, sc).indexOf(a.m);
-    return `<button class="${cls}" data-act="view" data-pid="${esc(a.pid)}" data-sc="${sc}" data-i="${Math.max(0, i)}"><span class="th">${thumbOf(a.pid)}</span><span class="t"><span class="a2"><b>${esc(nameOf(a.pid))}</b> posted a new ${sc === 'premium' ? 'premium ' : ''}${a.m.t === 'video' ? 'video' : 'photo'}</span><span class="b">${ago(a.at)}</span></span><span class="th sq">${mediaHtml(a.m)}</span></button>`;
+    const x = a.post, m = x.media[0], isPrem = x.tier === 'premium';
+    return `<button class="${cls}" data-act="profile" data-pid="${esc(a.pid)}" data-tab="${isPrem ? 'Premium' : 'Posts'}"><span class="th">${thumbOf(a.pid)}</span><span class="t"><span class="a2"><b>${esc(nameOf(a.pid))}</b> posted${isPrem ? ' to premium' : ''}${x.text ? ': ' + esc(snip(x.text, 70)) : ''}</span><span class="b">${ago(a.at)}</span></span>${m ? `<span class="th sq">${mediaHtml(m)}</span>` : ''}</button>`;
   }
   V.alerts = el => {
     const seen = S.prefs.seenAlertsAt || 0, kinds = {Collects: ['collect'], Sales: ['sale'], Available: ['avail'], Activity: ['like', 'post', 'deliv']};
@@ -1238,7 +1262,7 @@ ${content}<div style="height:16px"></div></div>`);
         if (m !== mon) { rows += `<div class="sec-t">${m}</div>`; mon = m; }
         if (x.k === 'buy') {
           const b = x.b, st = b.kind === 'custom' ? (delivTo(b.pid, b.id) ? 'Delivered' : 'Waiting') : 'Completed';
-          rows += `<button class="li" data-act="${b.pid && S.profiles.has(b.pid) ? 'profile' : 'noop'}" data-pid="${esc(b.pid || '')}" data-tab="${b.kind === 'custom' ? 'Custom' : b.kind === 'premium' ? 'Premium' : 'Public'}"><span class="th">${thumbOf(b.pid)}</span><span class="t"><span class="a">${buyText(b)}</span><span class="b">${fmtDT(b.at)} · ${money(b.amount)}</span></span><span class="amt">−${usd(usdOf(b))}<small>${st}</small></span></button>`;
+          rows += `<button class="li" data-act="${b.pid && S.profiles.has(b.pid) ? 'profile' : 'noop'}" data-pid="${esc(b.pid || '')}" data-tab="${b.kind === 'custom' ? 'Custom' : b.kind === 'premium' ? 'Premium' : 'Posts'}"><span class="th">${thumbOf(b.pid)}</span><span class="t"><span class="a">${buyText(b)}</span><span class="b">${fmtDT(b.at)} · ${money(b.amount)}</span></span><span class="amt">−${usd(usdOf(b))}<small>${st}</small></span></button>`;
         } else if (x.k === 'plan') rows += `<button class="li" data-act="plan"><span class="th ico">${ic('spark', 20)}</span><span class="t"><span class="a">Premium account, 1 ${x.period}</span><span class="b">${fmtDT(x.at)} · ${money(x.amount)}</span></span><span class="amt">−${usd(x.usd)}<small>Completed</small></span></button>`;
         else rows += `<div class="li"><span class="th ico">${ic('plus', 20)}</span><span class="t"><span class="a">Added bitcoin</span><span class="b">${fmtDT(x.at)}${x.usd != null ? ' · ' + money(x.amount) : ''}</span></span><span class="amt pos">+${x.usd != null ? usd(x.usd) : money(x.amount)}<small>Completed</small></span></div>`;
       }
@@ -1280,26 +1304,27 @@ ${subs.length ? `<div class="sec-t">Subscriptions</div>${subs.map(subRow).join('
     let sig = '';
     const render = force => {
       const p = S.profiles.get(S.uid);
-      if (!p) { sig = ''; return paint(el, `<div class="hd"><h1>Me</h1><button class="ib" data-act="more" aria-label="More options">${ic('more')}</button></div><div class="msg"><h2>Set up your profile</h2><p>Add photos or videos, a few details and how you want to earn, so collectors can find you.</p><button class="btn pri" data-act="go" data-v="setup">Set up profile</button></div>${navHtml('me')}`); }
+      if (!p) { sig = ''; return paint(el, `<div class="hd"><h1>Me</h1><button class="ib" data-act="more" aria-label="More options">${ic('more')}</button></div><div class="msg"><h2>Set up your profile</h2><p>Add a profile photo, background photos or videos, a few details and how you want to earn, so collectors can find you.</p><button class="btn pri" data-act="go" data-v="setup">Set up profile</button></div>${navHtml('me')}`); }
       const L = pub(p), coll = myCollectors(), ss = sales(), ms = monthStart(), earnedM = ss.filter(x => x.at >= ms).reduce((s, x) => s + netUsd(x), 0), on = avNow(p), np = p.places.length + 1;
       const pending = ss.filter(x => x.kind === 'custom' && !myDelivered(x.id) && x.buyer).length;
       const psub = subOf('plan'), pOn = planOn();
-      const ns = [p.updatedAt, coll.length, ss.length, pending, likesOf(S.uid), on, p.media.length, p.hidden, pOn, subLine(psub), S.subscribers, np, p.media.map(m => (m.id || m.seed) + (m.url || '')).join(',')].join();
+      const ns = [p.updatedAt, coll.length, ss.length, pending, likesOf(S.uid), on, p.media.length, p.hidden, pOn, subLine(psub), S.subscribers, np, p.media.map(m => (m.id || m.seed) + (m.url || '')).join(','), postsSig(p), p.postCount, p.premiumCount].join();
       if (ns === sig && !force) return;
       sig = ns;
       paint(el, `<div class="scr"><div class="cov c210">${mediaHtml(L[0], {play: true})}<button class="ib fl" style="right:10px" data-act="more" aria-label="More options">${ic('more')}</button></div>
-<div class="pb"><div class="pav">${mediaHtml(L[1] || L[0])}${on ? '<span class="dot"></span>' : ''}</div>
+<div class="pb"><div class="pav">${thumbOf(p.id)}${on ? '<span class="dot"></span>' : ''}</div>
 ${p.hidden ? '<p class="banner">Your profile is hidden from others while our team reviews a report.</p>' : ''}
 <div><h1 class="pn">${esc(p.name)}, ${p.age}</h1><div class="meta mut" style="margin-top:6px">${ic('pin', 15)}<span>${esc(p.city)}</span></div></div>
-<div class="kv"><div><b>${p.media.length}</b><span>Posts</span></div><div><b>${likesOf(S.uid)}</b><span>Likes</span></div><div><b>${S.subscribers}</b><span>${S.subscribers === 1 ? 'Subscriber' : 'Subscribers'}</span></div></div>
+<div class="kv"><div><b>${p.postCount + p.premiumCount}</b><span>Posts</span></div><div><b>${likesOf(S.uid)}</b><span>Likes</span></div><div><b>${S.subscribers}</b><span>${S.subscribers === 1 ? 'Subscriber' : 'Subscribers'}</span></div></div>
 <button class="card earn" data-act="go" data-v="earnings"><span class="t"><span class="lab">Earned this month</span><span class="big">${usd(earnedM)}</span></span><span class="k"><b>${coll.length}</b><span>${coll.length === 1 ? 'collector' : 'collectors'}</span></span>${ic('chev', 18)}</button>
 ${p.customOn || pending ? `<button class="rowb in" data-act="go" data-v="requests">${ic('spark')}<span>Custom requests</span>${pending ? `<b class="cntw">${pending} to deliver</b>` : '<span class="sm mut" style="flex:none">None waiting</span>'}${ic('chev', 18)}</button>` : ''}
 <div class="avrow"><span class="t"><b>Available</b><span class="sm mut">${on ? `Showing in Available and on the map${np > 1 ? ` at ${np} places` : ''} until ` + esc(fmtTime(p.availableUntil)) : pOn ? 'Switch on to show in Available and on the map for 4 hours' : `Part of the premium account, from ${usd(PLAN_USD().week.usd)} a week`}</span></span><button class="sw" role="switch" aria-checked="${on}" aria-label="Available" data-act="avail"><i></i></button></div>
 <button class="rowb in" data-act="availsheet">${ic('pin')}<span>Your places</span><span class="sm mut" style="flex:none">${np === 1 ? esc(p.city) : `${esc(p.city)} +${np - 1}`}</span>${ic('chev', 18)}</button>
 <button class="rowb in" data-act="plan">${ic('spark')}<span>Premium account</span><span class="sm mut" style="flex:none">${pOn ? esc(subLine(psub)) : 'Not active'}</span>${ic('chev', 18)}</button>
 <div class="row2"><button class="btn sec" data-act="go" data-v="setup">Edit profile</button><button class="btn sec" data-act="profile" data-pid="${esc(S.uid)}">Preview</button></div></div>
-<div class="hd2"><h2>My posts</h2><span class="sm mut">${L.length} public, ${p.media.length - L.length} premium</span></div>
-<div class="g3">${p.media.length < MAXMEDIA ? `<button class="tile add" data-act="go" data-v="upload">${ic('plus', 24)}New post</button>` : ''}${p.media.map((m, i) => tileHtml(S.uid, 'all', m, i, true)).join('')}</div><div style="height:24px"></div></div>${navHtml('me')}`);
+<div class="hd2"><h2>My posts</h2><span class="sm mut">${p.postCount} public, ${p.premiumCount} premium</span></div>
+<div class="pad16"><button class="btn pri wide" data-act="go" data-v="upload">${ic('plus', 18, 2.4)}New post</button></div>
+${p.posts.length ? `<div class="tline">${p.posts.map(x => postHtml(p, x, true)).join('')}</div>` : '<p class="mut pad">Nothing posted yet. Posts show on your profile below your details, as public or premium.</p>'}<div style="height:24px"></div></div>${navHtml('me')}`);
     };
     render(true);
     const iv = setInterval(() => render(false), 30000);
@@ -1308,10 +1333,13 @@ ${p.customOn || pending ? `<button class="rowb in" data-act="go" data-v="request
 
   V.setup = el => {
     const p0 = S.profiles.get(S.uid);
-    const d = {media: p0 ? p0.media.map(m => ({...m})) : [], tags: new Set(p0 ? p0.interests : []), up: 0, msgOn: p0 ? p0.msgPrice > 0 : false, cusOn: p0 ? p0.customOn : true, saving: false};
+    const d = {avatar: p0 && p0.avatar ? {...p0.avatar} : null, avUp: false, media: p0 ? p0.media.map(m => ({...m})) : [], tags: new Set(p0 ? p0.interests : []), up: 0, msgOn: p0 ? p0.msgPrice > 0 : false, cusOn: p0 ? p0.customOn : true, saving: false};
     el.innerHTML = `<div class="hd bk"><button class="ib" data-act="back" aria-label="Back">${ic('back')}</button><h1>${p0 ? 'Edit profile' : 'Set up your profile'}</h1></div>
 <form class="scr form" id="sf" novalidate>
-<section><h2>Photos and videos</h2><p class="sm mut">Add at least one public post. The first public one is your cover in the feed. Tap Public or Premium on a post to switch it.</p><div class="g3" id="slots"></div>
+<section><h2>Profile photo</h2><p class="sm mut">Shown next to your name on your posts, in messages, in alerts and on the map.</p>
+<div class="avp"><span class="avc" id="avc"></span><div class="avb">${S.config.storage ? `<label class="btn sec" for="afile">${ic('image', 18)}Choose photo</label>` : ''}<button type="button" class="btn gh" data-s="avart">${ic('plus', 18)}Use sample art</button></div></div>
+<input class="vh" type="file" id="afile" accept="image/png,image/jpeg,image/webp,image/gif" tabindex="-1"></section>
+<section><h2>Background</h2><p class="sm mut">Photos and videos shown full screen in the feed and at the top of your profile. Everyone can see them. The first one is your cover. Add up to ${MAXMEDIA}.</p><div class="g3" id="slots"></div>
 <input class="vh" type="file" id="sfile" accept="${ACCEPT}" multiple tabindex="-1">
 ${S.config.storage ? '' : '<p class="note">Photo and video uploads aren’t switched on yet. You can add sample art for now.</p>'}
 <button type="button" class="btn gh" data-s="art" style="align-self:flex-start">${ic('plus', 18)}Add sample art</button></section>
@@ -1333,26 +1361,23 @@ ${S.config.storage ? '' : '<p class="note">Photo and video uploads aren’t swit
     $('#f-prem').value = dollarStr(p0 ? p0.premiumPrice : PREM_DEF); $('#f-msg').value = dollarStr(p0 && p0.msgPrice > 0 ? p0.msgPrice : MSG_DEF); $('#f-cus').value = dollarStr(p0 ? p0.customPrice : CUS_DEF);
     const satHint = i => { const c = cents(i.value), h = el.querySelector(`[data-sats="${i.id}"]`); if (h) h.textContent = !Number.isFinite(c) ? 'Enter a dollar amount like 8 or 7.50' : rate() ? `Paid in bitcoin: about ${money(toSats(c))} today` : 'Paid in bitcoin at the live rate'; };
     for (const i of ['#f-prem', '#f-msg', '#f-cus']) { const n = $(i); satHint(n); n.addEventListener('input', () => satHint(n)); }
+    const drawAv = () => { $('#avc').innerHTML = d.avUp ? '<span class="spin"></span>' : d.avatar ? mediaHtml(d.avatar) : `<span class="ini">${initials($('#f-name').value.trim() || ((S.me && S.me.name) || '?'))}</span>`; };
     const slots = () => {
-      let cover = false;
-      $('#slots').innerHTML = d.media.map((m, i) => {
-        const pr = m.tier === 'premium', cv = !pr && !cover;
-        if (cv) cover = true;
-        return `<div class="tile">${mediaHtml(m)}${cv ? '<span class="cvt">Cover</span>' : ''}<button type="button" class="rm" data-s="rm" data-i="${i}" aria-label="Remove">${ic('close', 15, 2.6)}</button><button type="button" class="tierb${pr ? ' prem' : ''}" data-s="tier" data-i="${i}" aria-label="${pr ? 'Premium. Tap to make it public' : 'Public. Tap to make it premium'}">${pr ? ic('lock', 12, 2.4) + 'Premium' : 'Public'}</button></div>`;
-      }).join('')
+      $('#slots').innerHTML = d.media.map((m, i) => `<div class="tile">${mediaHtml(m)}${i === 0 ? '<span class="cvt">Cover</span>' : ''}<button type="button" class="rm" data-s="rm" data-i="${i}" aria-label="Remove">${ic('close', 15, 2.6)}</button></div>`).join('')
         + '<div class="tile up"><div class="spin"></div></div>'.repeat(d.up)
         + (S.config.storage && d.media.length + d.up < MAXMEDIA ? `<label class="tile add" for="sfile">${ic('plus', 24)}Add</label>` : '');
     };
     const tags = () => { $('#tags').innerHTML = [...new Set([...INTERESTS, ...d.tags])].map(x => `<button type="button" class="sc${d.tags.has(x) ? ' on' : ''}" data-s="tag" data-v="${esc(x)}" aria-pressed="${d.tags.has(x)}">${esc(x)}</button>`).join(''); };
     const sws = () => { $('#msw').setAttribute('aria-checked', d.msgOn); $('#csw').setAttribute('aria-checked', d.cusOn); $('#msgf').hidden = !d.msgOn; $('#cusf').hidden = !d.cusOn; };
-    slots(); tags(); sws();
+    slots(); tags(); sws(); drawAv();
+    $('#f-name').addEventListener('input', () => { if (!d.avatar && !d.avUp) drawAv(); });
     el.addEventListener('click', e => {
       const t = e.target.closest('[data-s]');
       if (!t) return;
       const k = t.dataset.s;
       if (k === 'rm') { d.media.splice(+t.dataset.i, 1); slots(); }
-      else if (k === 'tier') { const m = d.media[+t.dataset.i]; if (m) { m.tier = m.tier === 'premium' ? 'public' : 'premium'; slots(); } }
       else if (k === 'art') { if (d.media.length + d.up < MAXMEDIA) { d.media.push({t: 'art', id: null, seed: Math.floor(Math.random() * 1e6), at: now(), cap: '', tier: 'public'}); slots(); } else toast('That’s the most you can add here.'); }
+      else if (k === 'avart') { if (!d.avUp) { d.avatar = {t: 'art', id: null, seed: Math.floor(Math.random() * 1e6), at: now(), cap: '', tier: 'public'}; drawAv(); } }
       else if (k === 'tag') { const v = t.dataset.v; if (d.tags.has(v)) d.tags.delete(v); else if (d.tags.size < 5) d.tags.add(v); else toast('Pick up to five interests.'); tags(); }
       else if (k === 'msw') { d.msgOn = !d.msgOn; sws(); }
       else if (k === 'csw') { d.cusOn = !d.cusOn; sws(); }
@@ -1361,6 +1386,17 @@ ${S.config.storage ? '' : '<p class="note">Photo and video uploads aren’t swit
       const files = [...e.target.files].slice(0, Math.max(0, MAXMEDIA - d.media.length - d.up));
       e.target.value = '';
       for (const f of files) { d.up++; slots(); const m = await uploadFile(f); d.up--; if (m && el.isConnected) d.media.push({...m, tier: 'public'}); if (el.isConnected) slots(); }
+    });
+    $('#afile').addEventListener('change', async e => {
+      const f = e.target.files[0];
+      e.target.value = '';
+      if (!f || d.avUp) return;
+      if (fileType(f).startsWith('video/')) { toast('Use a photo for your profile picture.'); return; }
+      d.avUp = true; drawAv();
+      const m = await uploadFile(f);
+      d.avUp = false;
+      if (m && el.isConnected) d.avatar = m;
+      if (el.isConnected) drawAv();
     });
     $('#sf').addEventListener('submit', async e => {
       e.preventDefault();
@@ -1371,15 +1407,16 @@ ${S.config.storage ? '' : '<p class="note">Photo and video uploads aren’t swit
       if (!name) errs.push('Add a display name.');
       if (!(age >= 18 && age <= 99)) errs.push('You need to be 18 or over.');
       if (!city) errs.push('Add your city.');
-      if (!d.media.some(m => m.tier !== 'premium')) errs.push('Add at least one public photo, video or sample art.');
+      if (!d.avatar) errs.push('Add a profile photo.');
+      if (!d.media.length) errs.push('Add at least one background photo, video or sample art.');
       if (!(pp >= PRICE_MIN && pp <= PRICE_MAX)) errs.push(`Set a premium subscription price from ${usdC(PRICE_MIN)} to ${usdC(PRICE_MAX)} a month.`);
       if (d.msgOn && !(mp >= PRICE_MIN && mp <= PRICE_MAX)) errs.push(`Set a message price from ${usdC(PRICE_MIN)} to ${usdC(PRICE_MAX)}.`);
       if (d.cusOn && !(cp >= PRICE_MIN && cp <= CUSTOM_MAX)) errs.push(`Set a custom price from ${usdC(PRICE_MIN)} to ${usdC(CUSTOM_MAX)}.`);
-      if (d.up) errs.push('Wait for uploads to finish.');
+      if (d.up || d.avUp) errs.push('Wait for uploads to finish.');
       $('#serr').textContent = errs.join(' ');
       if (errs.length || !canAct()) return;
       const payload = {name, age, city, bio, interests: [...d.tags].slice(0, 5), premiumPrice: pp, msgPrice: d.msgOn ? mp : 0, customOn: d.cusOn, customPrice: d.cusOn ? cp : null,
-        media: d.media.slice(0, MAXMEDIA).map(m => m.id ? {id: m.id, tier: m.tier === 'premium' ? 'premium' : 'public'} : {art: m.seed, tier: m.tier === 'premium' ? 'premium' : 'public'})};
+        avatar: d.avatar.id ? {id: d.avatar.id} : {art: d.avatar.seed}, media: d.media.slice(0, MAXMEDIA).map(m => m.id ? {id: m.id} : {art: m.seed})};
       const btn = $('#ssave');
       d.saving = true; btn.disabled = true;
       S.pending++;
@@ -1399,27 +1436,34 @@ ${S.config.storage ? '' : '<p class="note">Photo and video uploads aren’t swit
     const items = [];
     let tier = 'public', posting = false;
     el.innerHTML = `<div class="hd bk"><button class="ib" data-act="back" aria-label="Close">${ic('close')}</button><h1>New post</h1><button class="btn pri sm" id="upost" disabled>Post</button></div>
-<div class="scr"><div class="prev"></div><div class="col pad16"><div class="fld"><span>Who can see it</span><div class="wrap" id="tiers"></div></div>
+<div class="scr"><div class="cmp"><span class="pav2">${thumbOf(S.uid)}</span><label class="cmpt" for="utext"><span class="vh">Post text</span><textarea id="utext" rows="4" maxlength="${POST_MAX}" placeholder="What’s happening?"></textarea></label></div>
+<div class="col pad16"><div class="prev pprev"></div>
 ${pickerControls('ufile')}
-<label class="fld" for="ucap">Caption<input id="ucap" maxlength="140" placeholder="Say something about it"></label>
+<div class="fld"><span>Who can see it</span><div class="wrap" id="tiers"></div></div>
 <p class="sm mut" id="uleft"></p><p class="err" id="uerr" role="status"></p></div></div>`;
-    const $ = s => el.querySelector(s);
-    const left = () => MAXMEDIA - (S.profiles.get(S.uid) || {media: []}).media.length;
-    const tiers = () => { $('#tiers').innerHTML = [['public', 'Public'], ['premium', 'Premium']].map(([v, l]) => `<button type="button" class="sc${tier === v ? ' on' : ''}" data-s="tier" data-v="${v}" aria-pressed="${tier === v}">${v === 'premium' ? ic('lock', 14, 2.4) + ' ' : ''}${l}</button>`).join('') + `<p class="sm mut" style="flex-basis:100%;font-weight:400">${tier === 'premium' ? 'Only collectors who unlock your premium can see it.' : 'Everyone can see it, including in the feed.'}</p>`; };
+    const $ = s => el.querySelector(s), ta = $('#utext');
+    const tiers = () => { $('#tiers').innerHTML = [['public', 'Public'], ['premium', 'Premium']].map(([v, l]) => `<button type="button" class="sc${tier === v ? ' on' : ''}" data-s="tier" data-v="${v}" aria-pressed="${tier === v}">${v === 'premium' ? ic('lock', 14, 2.4) + ' ' : ''}${l}</button>`).join('') + `<p class="sm mut" style="flex-basis:100%;font-weight:400">${tier === 'premium' ? 'Only your premium subscribers can see it.' : 'Everyone can see it on your profile.'}</p>`; };
+    const sync = () => {
+      const left = POST_MAX - ta.value.length;
+      $('#upost').disabled = posting || !(ta.value.trim() || items.length);
+      $('#uleft').textContent = `${left} ${left === 1 ? 'character' : 'characters'} left · ${items.length} of ${MAXPOST} photos or videos`;
+    };
     tiers();
     el.addEventListener('click', e => { const t = e.target.closest('[data-s=tier]'); if (t) { tier = t.dataset.v; tiers(); } });
-    const pk = picker(el, items, () => left(), () => { $('#upost').disabled = !items.length || posting; $('#uleft').textContent = `${Math.max(0, left() - items.length)} of ${MAXMEDIA} slots left on your profile.`; });
+    ta.addEventListener('input', sync);
+    setTimeout(() => { if (ta.isConnected) ta.focus(); }, 60);
+    const pk = picker(el, items, () => MAXPOST, sync, '');
     $('#upost').addEventListener('click', async () => {
-      if (!items.length || !canAct() || posting) return;
-      if (items.length > left()) { $('#uerr').textContent = 'That’s more than your profile has room for. Remove some first.'; return; }
+      const words = ta.value.trim();
+      if ((!words && !items.length) || !canAct() || posting) return;
       const btn = $('#upost');
-      posting = true; btn.disabled = true;
-      const out = await uploadItems(items, $('#uerr'));
-      if (!out.length) { $('#uerr').textContent = 'Nothing was posted.'; posting = false; btn.disabled = false; return; }
-      const r = await mutate('posts', {items: out, tier, cap: $('#ucap').value.trim().slice(0, 140)});
+      posting = true; btn.disabled = true; $('#uerr').textContent = '';
+      const out = items.length ? await uploadItems(items, $('#uerr')) : [];
+      if (out.length < items.length) { $('#uerr').textContent = 'Some photos or videos didn’t upload. Remove them or try again.'; posting = false; sync(); return; }
+      const r = await mutate('posts', {text: words, tier, items: out});
       posting = false;
-      if (r) { toast(`Posted ${out.length === 1 ? '' : out.length + ' '}to ${tier}`); hist.length = 0; show('cme'); }
-      else btn.disabled = false;
+      if (r) { toast(tier === 'premium' ? 'Posted to premium' : 'Posted'); hist.length = 0; show('cme'); }
+      else sync();
     });
     return {unmount: pk.cleanup};
   };
@@ -1559,7 +1603,7 @@ ${pickerControls('ufile')}
     view: t => openViewer(t.dataset.pid, t.dataset.sc || 'public', +t.dataset.i || 0),
     vclose: () => closeViewer(),
     vstep: t => stepViewer(+t.dataset.d),
-    vdel: () => delViewer(),
+    pdel: t => delPost(t.dataset.id),
     role: t => chooseRole(t.dataset.v),
     more: () => openMore(),
     avail: t => toggleAvail(t.dataset.from || ''),

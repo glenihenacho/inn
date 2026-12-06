@@ -138,6 +138,10 @@ async function main() {
   check('samples visible', r.data.state.profiles.filter((p) => p.sample).length === 6, r.data.state.profiles.length);
   const maya = r.data.state.profiles.find((p) => p.id === 'sample-maya');
   check('sample prices are in dollars (cents)', maya && maya.premiumPrice === 800 && maya.msgPrice === 0 && maya.customPrice === 2500, maya);
+  check('sample has an avatar, background and posts', maya && maya.avatar && maya.avatar.t === 'art' && maya.media.length === 2 && maya.media.every((m) => m.tier === 'public') && maya.postCount === 2 && maya.premiumCount === 2, maya && { av: maya.avatar, m: maya.media.length, pc: maya.postCount, pr: maya.premiumCount });
+  const mayaPub = maya ? maya.posts.filter((x) => x.tier === 'public') : [];
+  check('sample public posts have text and art', mayaPub.length === 2 && mayaPub[0].text.startsWith('Golden hour') && mayaPub[0].media.length === 1 && mayaPub[1].media.length === 0, mayaPub);
+  check('sample premium posts are locked for non-subscribers', maya && maya.posts.filter((x) => x.tier === 'premium').every((x) => x.locked && x.text === '' && x.media.length === 1 && x.media.every((m) => m.locked && !m.id)), maya && maya.posts);
   check('state carries the live BTC rate', r.data.state.config.btcUsd && r.data.state.config.btcUsd.usd === 100000, r.data.state.config);
   const aId = r.data.state.me.id;
   const A2 = new Client('A2');
@@ -186,10 +190,21 @@ async function main() {
   r = await anon.post('upload', { type: 'blob.generate-presigned-url', payload: { pathname: `u/x/${rnd()}.png`, multipart: false, clientPayload: null } });
   check('upload token requires auth', r.status === 401, r);
 
-  // --- profile
-  const prof = { name: 'Ava', age: 25, city: 'Porto', bio: 'Hi there', interests: ['Art', 'Film'], premiumPrice: 1235, msgPrice: 300, customOn: true, customPrice: 2000 };
-  r = await A.put('profile', { ...prof, media: [{ art: 5, tier: 'premium' }] });
-  check('profile needs a public post', r.status === 400, r);
+  // --- profile: a profile photo (avatar) and background media, both separate from posts
+  const prof = { name: 'Ava', age: 25, city: 'Porto', bio: 'Hi there', interests: ['Art', 'Film'], premiumPrice: 1235, msgPrice: 300, customOn: true, customPrice: 2000, avatar: { art: 41 } };
+  r = await A.put('profile', { ...prof, avatar: undefined, media: [{ id: m1 }] });
+  check('profile needs a profile photo', r.status === 400 && r.data.error.code === 'no_avatar', r);
+  r = await A.put('profile', { ...prof, media: [] });
+  check('profile needs background media', r.status === 400 && r.data.error.code === 'no_media', r);
+  r = await A.put('profile', { ...prof, avatar: { id: m1 }, media: [{ id: m1 }] });
+  check('one upload cannot be both the avatar and the background', r.status === 400, r);
+  const pv = `u/${aId}/${rnd()}.mp4`;
+  await A.upload(pv, Buffer.from('not really a video'), 'video/mp4');
+  r = await A.post('uploads', { pathname: pv });
+  const mv = r.data.media && r.data.media.id;
+  check('video upload registered', r.status === 200 && r.data.media.t === 'video', r.data);
+  r = await A.put('profile', { ...prof, avatar: { id: mv }, media: [{ id: m1 }] });
+  check('a video cannot be the profile photo', r.status === 400 && r.data.error.code === 'avatar_video', r);
   r = await A.put('profile', { ...prof, age: 17, media: [{ id: m1, tier: 'public' }] });
   check('profile rejects under 18', r.status === 400, r);
   r = await A.put('profile', { ...prof, interests: ['a', 'b', 'c', 'd', 'e', 'f'], media: [{ id: m1, tier: 'public' }] });
@@ -206,11 +221,43 @@ async function main() {
   check('profile rejects fractional cents', r.status === 400, r);
   r = await A.put('profile', { ...prof, customPrice: 100001, media: [{ id: m1, tier: 'public' }] });
   check('profile rejects custom above $1,000', r.status === 400 && r.data.error.message.includes('$1,000'), r);
-  r = await A.put('profile', { ...prof, media: [{ id: m1, tier: 'public' }, { art: 5, tier: 'premium' }, { art: 9, tier: 'public' }] });
+  r = await A.put('profile', { ...prof, media: [{ id: m1 }, { art: 5, tier: 'premium' }, { id: mv }] });
   check('A profile saved', r.status === 200, r);
   let aProf = r.data && r.data.state.profiles.find((p) => p.id === aId);
   check('A profile in own state', aProf && aProf.media.length === 3 && aProf.premiumPrice === 1235 && aProf.msgPrice === 300 && aProf.customPrice === 2000, aProf);
-  check('own premium visible to self', aProf && aProf.media[1].locked !== true && aProf.media[1].t === 'art', aProf && aProf.media[1]);
+  check('background media is always public', aProf && aProf.media.every((m) => m.tier === 'public' && !m.locked) && aProf.media[2].t === 'video', aProf && aProf.media);
+  check('avatar saved separately', aProf && aProf.avatar && aProf.avatar.t === 'art' && aProf.avatar.seed === 41 && aProf.avatar.id && aProf.posts.length === 0 && aProf.postCount === 0, aProf && aProf.avatar);
+  const avArt = aProf.avatar.id;
+  r = await A.put('profile', { ...prof, avatar: { id: avArt }, media: aProf.media.map((m) => ({ id: m.id })) });
+  check('saving again keeps the same avatar and background', r.status === 200 && r.data.state.profiles.find((p) => p.id === aId).avatar.id === avArt && r.data.state.profiles.find((p) => p.id === aId).media.length === 3, r.data);
+  const pa = `u/${aId}/${rnd()}.png`;
+  await A.upload(pa, PNG, 'image/png');
+  const ma = (await A.post('uploads', { pathname: pa })).data.media.id;
+  r = await A.put('profile', { ...prof, avatar: { id: ma }, media: aProf.media.map((m) => ({ id: m.id })) });
+  aProf = r.data.state.profiles.find((p) => p.id === aId);
+  check('an uploaded photo becomes the avatar and the old one is removed', r.status === 200 && aProf.avatar.id === ma && /^http/.test(aProf.avatar.url), r.data);
+  r = await A.put('profile', { ...prof, avatar: { id: avArt }, media: aProf.media.map((m) => ({ id: m.id })) });
+  check('a replaced avatar cannot be reused', r.status === 400 && r.data.error.code === 'media_missing', r);
+
+  // --- posts: text with up to 4 photos or videos, public or premium
+  r = await A.post('posts', { text: '   ', items: [] });
+  check('an empty post is refused', r.status === 400 && r.data.error.code === 'empty_post', r);
+  r = await A.post('posts', { text: 'x'.repeat(281) });
+  check('post text over 280 characters is refused', r.status === 400, r);
+  r = await A.post('posts', { text: 'Too many', items: Array.from({ length: 5 }, (_, i) => ({ art: i })) });
+  check('more than 4 photos or videos is refused', r.status === 400, r);
+  r = await A.post('posts', { text: 'Uses a background photo', items: [{ id: m1 }] });
+  check('background media cannot be reused in a post', r.status === 400 && r.data.error.code === 'media_missing', r);
+  r = await A.post('posts', { text: 'First post\nwith a line break', tier: 'public' });
+  aProf = r.data && r.data.state.profiles.find((p) => p.id === aId);
+  check('text-only public post', r.status === 200 && aProf.posts.length === 1 && aProf.posts[0].text === 'First post\nwith a line break' && aProf.posts[0].media.length === 0 && aProf.postCount === 1, aProf && aProf.posts);
+  const pp = `u/${aId}/${rnd()}.png`;
+  await A.upload(pp, PNG, 'image/png');
+  const mp = (await A.post('uploads', { pathname: pp })).data.media.id;
+  r = await A.post('posts', { text: 'Premium set', tier: 'premium', items: [{ id: mp }, { art: 6 }] });
+  aProf = r.data && r.data.state.profiles.find((p) => p.id === aId);
+  check('premium post with 2 photos', r.status === 200 && aProf.premiumCount === 1 && aProf.posts[0].tier === 'premium' && aProf.posts[0].text === 'Premium set' && aProf.posts[0].media.length === 2 && /^http/.test(aProf.posts[0].media[0].url), aProf && aProf.posts);
+  check('newest post first', aProf.posts[1].text.startsWith('First post'), aProf.posts.map((x) => x.text));
 
   // --- collector B
   const B = new Client('B');
@@ -219,8 +266,10 @@ async function main() {
   const bId = r.data.state.me.id;
   let bView = r.data.state.profiles.find((p) => p.id === aId);
   check('B sees A', !!bView, r.data.state.profiles.map((p) => p.id));
-  check('A premium locked for B', bView && bView.media[1].locked === true && !bView.media[1].url && !bView.media[1].id, bView && bView.media[1]);
-  check('A public media has URL for B', bView && /^http/.test(bView.media[0].url), bView && bView.media[0]);
+  const bPrem = bView && bView.posts.find((x) => x.tier === 'premium');
+  check('A premium post locked for B', bPrem && bPrem.locked === true && bPrem.text === '' && bPrem.media.length === 2 && bPrem.media.every((m) => m.locked && !m.url && !m.id), bPrem);
+  check('A public post visible to B', bView && bView.posts.some((x) => x.tier === 'public' && x.text.startsWith('First post') && !x.locked), bView && bView.posts);
+  check('A avatar and background have URLs for B', bView && /^http/.test(bView.avatar.url) && /^http/.test(bView.media[0].url) && bView.media.length === 3, bView && { av: bView.avatar, m: bView.media });
 
   r = await B.post('collect', { pid: aId, on: true });
   check('B collects A', r.status === 200 && r.data.state.myCollects.some(([p]) => p === aId), r.data && r.data.state && r.data.state.myCollects);
@@ -251,7 +300,8 @@ async function main() {
   const pb = r.data.state.buys.find((b) => b.kind === 'premium');
   check('purchase records the dollar price and the sats', pb && pb.usd === 12.35 && pb.amount === 12350, pb);
   bView = r.data.state.profiles.find((p) => p.id === aId);
-  check('premium unlocked for B', bView.media[1].locked !== true && bView.media[1].id, bView.media[1]);
+  const bOpen = bView.posts.find((x) => x.tier === 'premium');
+  check('premium unlocked for B', bOpen && !bOpen.locked && bOpen.text === 'Premium set' && bOpen.media.length === 2 && bOpen.media[0].id && /^http/.test(bOpen.media[0].url), bOpen);
   r = await B.post('purchases', { pid: aId, kind: 'premium', price: 1235, sats: 12350 });
   check('premium not charged twice', r.status === 200 && r.data.already === true && r.data.state.wallet.balance === 12650, r.data && { a: r.data.already, w: r.data.state && r.data.state.wallet });
   r = await B.post('purchases', { pid: bId, kind: 'premium', price: 1235, sats: 12350 });
@@ -327,7 +377,7 @@ async function main() {
   check('creator sees 1 subscriber', r.data.subscribers === 1, r.data.subscribers);
   r = await B.post('subscriptions/renewal', { kind: 'premium', pid: aId, on: false });
   bSub = r.data && subOf(r.data.state, 'premium', aId);
-  check('cancel renewal keeps access to the end', r.status === 200 && bSub.autoRenew === false && bSub.active && r.data.state.profiles.find((p) => p.id === aId).media.some((m) => m.tier === 'premium' && !m.locked), r.data);
+  check('cancel renewal keeps access to the end', r.status === 200 && bSub.autoRenew === false && bSub.active && r.data.state.profiles.find((p) => p.id === aId).posts.some((x) => x.tier === 'premium' && !x.locked), r.data);
   r = await B.post('purchases', { pid: aId, kind: 'premium', price: 1235, sats: 12350 });
   bSub = r.data && subOf(r.data.state, 'premium', aId);
   check('subscribing while canceled resumes without a charge', r.status === 200 && r.data.already === true && bSub.autoRenew === true && r.data.state.wallet.balance === bBal, r.data);
@@ -344,13 +394,13 @@ async function main() {
   bBal -= 9880;
   await setRate(100000);
   aProf = r.data.profiles.find((p) => p.id === aId);
-  r = await A.put('profile', { ...prof, premiumPrice: 1300, media: aProf.media.map((m) => ({ id: m.id, tier: m.tier })) });
+  r = await A.put('profile', { ...prof, premiumPrice: 1300, avatar: { id: aProf.avatar.id }, media: aProf.media.map((m) => ({ id: m.id })) });
   check('creator raises the premium price', r.status === 200, r);
   await expire(bId, 'premium');
   r = await B.get('state');
   bSub = subOf(r.data, 'premium', aId);
   bView = r.data.profiles.find((p) => p.id === aId);
-  check('a price rise ends the subscription instead of charging', !bSub.active && bSub.reason === 'price_up' && r.data.wallet.balance === bBal && bView.media.filter((m) => m.tier === 'premium').every((m) => m.locked), { bSub, bal: r.data.wallet.balance, bBal });
+  check('a price rise ends the subscription instead of charging', !bSub.active && bSub.reason === 'price_up' && r.data.wallet.balance === bBal && bView.posts.filter((x) => x.tier === 'premium').every((x) => x.locked), { bSub, bal: r.data.wallet.balance, bBal });
   r = await B.post('purchases', { pid: aId, kind: 'premium', price: 1300, sats: 13000 });
   check('resubscribe at the new price', r.status === 200 && r.data.already === false && r.data.state.wallet.balance === bBal - 13000 && subOf(r.data.state, 'premium', aId).active && subOf(r.data.state, 'premium', aId).usd === 13, r.data);
   await db.query('update users set balance_sats = 5 where id = $1', [bId]);
@@ -458,19 +508,20 @@ async function main() {
   bA = r.data.profiles.find((p) => p.id === aId);
   check('places are hidden from others while A is not available', bA.available === false && bA.places.length === 0, bA.places);
 
-  // --- posts, media delete
-  r = await A.post('posts', { items: [{ art: 11 }, { art: 12 }], tier: 'premium', cap: 'New ones' });
-  check('A posts 2 premium art', r.status === 200 && r.data.state.profiles.find((p) => p.id === aId).media.length === 5, r.status);
-  r = await A.post('posts', { items: Array.from({ length: 8 }, (_, i) => ({ art: 100 + i })), tier: 'public' });
-  check('posting past 12 refused', r.status === 400, r);
+  // --- deleting posts
   aProf = (await A.get('state')).data.profiles.find((p) => p.id === aId);
-  const pubIds = aProf.media.filter((m) => m.tier === 'public').map((m) => m.id);
-  r = await A.post('media/delete', { id: pubIds[0] });
-  check('delete a public post', r.status === 200, r);
-  r = await A.post('media/delete', { id: pubIds[1] });
-  check('must keep one public post', r.status === 400, r);
-  r = await B.post('media/delete', { id: pubIds[1] });
-  check('cannot delete others media', r.status === 404, r);
+  const premPost = aProf.posts.find((x) => x.tier === 'premium');
+  r = await B.post('posts/delete', { id: premPost.id });
+  check('cannot delete someone else’s post', r.status === 404, r);
+  const blobsBefore = (await db.query('select count(*)::int as n from media where post_id = $1', [premPost.id])).rows[0].n;
+  r = await A.post('posts/delete', { id: premPost.id });
+  aProf = r.data && r.data.state.profiles.find((p) => p.id === aId);
+  const left = (await db.query('select count(*)::int as n from media where post_id = $1', [premPost.id])).rows[0].n;
+  check('delete a post and its photos', r.status === 200 && blobsBefore === 2 && left === 0 && !aProf.posts.some((x) => x.id === premPost.id) && aProf.premiumCount === 0 && aProf.postCount === 1, { s: r.status, blobsBefore, left });
+  const stats = await (await fetch(MOCK + '/__stats')).json();
+  check('the deleted post’s upload is removed from storage', !stats.pathnames.includes(pp) && stats.pathnames.includes(pa), stats.pathnames.length);
+  r = await A.post('posts/delete', { id: premPost.id });
+  check('deleting it again is 404', r.status === 404, r);
 
   // --- prefs
   r = await B.post('prefs', { role: 'collected' });

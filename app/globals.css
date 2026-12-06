@@ -174,6 +174,7 @@ p{margin:0}
 .tile .lk{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;background:rgba(11,11,13,.7);font-size:12px;font-weight:600}
 .tile .vi{position:absolute;left:6px;bottom:4px;color:#fff;filter:drop-shadow(0 1px 2px rgba(0,0,0,.7))}
 .tile.add{border:2px dashed #45454e;background:var(--s1);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font-size:12px;font-weight:600;color:var(--mut)}
+.tile.add>svg{position:static;width:24px;height:24px;flex:none}
 .tile.up{display:flex;align-items:center;justify-content:center}
 .rm{position:absolute;top:6px;right:6px;width:32px;height:32px;border-radius:50%;border:0;background:rgba(0,0,0,.72);color:#fff;display:flex;align-items:center;justify-content:center;padding:0}
 .cvt{position:absolute;left:6px;top:6px;font-size:10px;font-weight:700;padding:2px 6px;border-radius:4px;background:#fff;color:var(--bg)}
@@ -328,3 +329,43 @@ p{margin:0}
 .doc a{color:var(--ink)}
 .doc .upd{color:var(--mut);font-size:14px;margin-bottom:20px}
 .toast{pointer-events:none}
+
+/* Posts: avatar, then name, time and text, with up to four photos or videos in a rounded grid below */
+.tline{border-top:1px solid var(--line)}
+.post{display:flex;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.pav2{position:relative;width:40px;height:40px;border-radius:50%;overflow:hidden;flex:none;background:var(--s3)}
+.pav2>img,.pav2>video,.pav2>svg,.pav2>.ph{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.pc2{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}
+.phd{display:flex;align-items:center;gap:6px;font-size:15px;min-height:22px}
+.phd b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.phd .mut{white-space:nowrap;font-size:14px}
+.pmt{display:inline-flex;align-items:center;gap:3px;font-size:11px;font-weight:700;padding:2px 7px;border-radius:999px;background:var(--s2);color:var(--ink);white-space:nowrap}
+.pdel{margin-left:auto;border:0;background:none;color:var(--mut);font-size:13px;font-weight:600;padding:4px 0;white-space:nowrap}
+.pdel.arm{color:var(--hi)}
+.ptx{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;line-height:1.4}
+.pg{display:grid;gap:2px;border-radius:16px;overflow:hidden;border:1px solid var(--line);margin-top:4px;aspect-ratio:16/10}
+.pg.n1{aspect-ratio:4/5;max-height:460px}
+.pg.n2{grid-template-columns:1fr 1fr}
+.pg.n3,.pg.n4{grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr}
+.pg.n3 .pgi:first-child{grid-row:1/3}
+.pgi{position:relative;border:0;padding:0;background:var(--s3);overflow:hidden;min-height:0;color:var(--ink)}
+.pgi>img,.pgi>video,.pgi>svg,.pgi>.ph{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.pgi .vi{position:absolute;left:8px;bottom:6px;color:#fff;filter:drop-shadow(0 1px 2px rgba(0,0,0,.7))}
+.plk{display:flex;align-items:center;gap:12px;width:100%;min-height:96px;padding:14px;border-radius:16px;border:1px solid var(--line);background:repeating-linear-gradient(135deg,#18181c 0 12px,#1d1d22 12px 24px);color:var(--ink);text-align:left;font:inherit}
+.plk svg{flex:none;color:var(--mut)}
+.plk b{display:block;font-size:15px}
+.plk small{display:block;font-size:13px;color:var(--mut);margin-top:2px}
+.covb{position:absolute;inset:0;border:0;padding:0;background:none;z-index:1}
+/* New post composer */
+.cmp{display:flex;gap:12px;padding:8px 16px 12px}
+.cmpt{flex:1;min-width:0}
+.cmpt textarea{width:100%;min-height:110px;border:0;background:none;color:var(--ink);font:inherit;font-size:18px;line-height:1.4;resize:none;outline:none;padding:8px 0}
+.prev.pprev{min-height:0;background:none;margin-bottom:0;border-radius:12px;overflow:hidden}
+.prev.pprev:empty{display:none}
+/* Profile photo picker */
+.avp{display:flex;align-items:center;gap:16px}
+.avc{position:relative;width:88px;height:88px;border-radius:50%;overflow:hidden;flex:none;background:var(--s3);display:flex;align-items:center;justify-content:center}
+.avc>img,.avc>video,.avc>svg,.avc>.ph{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.avc .ini{font-size:26px}
+.avb{display:flex;flex-direction:column;align-items:flex-start;gap:8px}
+.avb .btn{height:42px;font-size:15px}

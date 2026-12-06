@@ -32,7 +32,7 @@ export default function Terms() {
         <p>Use <b>Report</b> on any profile or conversation to flag a problem, and <b>Block</b> to stop someone from seeing or messaging you.</p>
 
         <h2>Your content</h2>
-        <p>You keep ownership of what you post. You give Collect permission to store it and show it to the people you choose: public posts to signed-in members, premium posts to people who subscribe to them, and custom deliveries to the person who requested them. You can delete posts at any time, and deleting your account removes them.</p>
+        <p>You keep ownership of what you post. You give Collect permission to store it and show it to the people you choose: your profile photo, background photos and videos, and public posts to signed-in members, premium posts to people who subscribe to them, and custom deliveries to the person who requested them. You can delete posts at any time, and deleting your account removes them.</p>
 
         <h2>Subscriptions and payments</h2>
         <p>Premium posts are a monthly subscription to each person, at the dollar price they set. The premium account, which unlocks the Available toggle, costs $125 a week or $395 a month. Subscriptions renew automatically from your wallet balance at the end of each period, in bitcoin at the exchange rate when each period is charged. You can cancel renewal at any time and keep access until the period ends. If your balance is short at renewal, or a person raises their price, the subscription ends instead of renewing.</p>

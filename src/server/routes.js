@@ -20,7 +20,9 @@ import { PRICE_MIN, PRICE_MAX, CUSTOM_MAX, CUSTOM_DEFAULT, TOPUP_MIN, WALLET_CAP
 import { planQuote, subscribePlan, subscribePremium, setAutoRenew, hasActivePlan, sweepRenewals, chargeFor, priceUnavailable } from './subscriptions.js';
 import { btcUsd } from './btcprice.js';
 
-const MAX_MEDIA = 12;
+const MAX_MEDIA = 12; // background photos and videos on a profile
+const MAX_POST_MEDIA = 4; // photos or videos in one post
+const POST_TEXT_MAX = 280;
 const MAX_DELIVERY = 6;
 const AVAIL_MS = 4 * 3600e3;
 const MAX_PLACES = 4; // named places besides the profile's city
@@ -87,18 +89,21 @@ async function threadFor(uid, oid) {
   return r.rows.reverse().map((m) => ({ id: Number(m.id), t: new Date(m.created_at).getTime(), m: m.body, me: m.sender_id === uid }));
 }
 
-/** Validates [{id}|{art}] items against the user's own unattached uploads. */
-async function claimItems(c, uid, items, max, allowProfile) {
+/**
+ * Validates [{id}|{art}] items against the user's own uploads: unattached ones ('pending'), plus any already
+ * in one of `keep` placements (so a profile can be saved again with the media it has). Returns
+ * [{ id, kind }|{ art }] in the same order.
+ */
+async function claimItems(c, uid, items, max, keep = []) {
   if (!Array.isArray(items) || !items.length) throw bad('Add at least one photo or video.');
   if (items.length > max) throw bad('That’s the most you can add here.');
   const ids = items.filter((x) => x && typeof x === 'object' && x.id != null).map((x) => id(x.id, 'media'));
   if (new Set(ids).size !== ids.length) throw bad('Each photo or video can only be added once.');
-  const places = allowProfile ? ['pending', 'profile'] : ['pending'];
   const owned = new Map();
   if (ids.length) {
     const r = await c.query(
-      `select id, placement from media where owner_id = $1 and id = any($2::text[]) and placement = any($3::text[]) for update`,
-      [uid, ids, places]
+      `select id, placement, kind from media where owner_id = $1 and id = any($2::text[]) and placement = any($3::text[]) for update`,
+      [uid, ids, ['pending', ...keep]]
     );
     for (const row of r.rows) owned.set(row.id, row);
   }
@@ -106,7 +111,7 @@ async function claimItems(c, uid, items, max, allowProfile) {
     if (!x || typeof x !== 'object') throw bad('Invalid item.');
     if (x.id != null) {
       if (!owned.has(x.id)) throw bad('One of your uploads is missing. Remove it and try again.', 'media_missing');
-      return { id: x.id };
+      return { id: x.id, kind: owned.get(x.id).kind };
     }
     return { art: int(x.art, 0, 2147483647, 'Invalid sample art.') };
   });
@@ -285,12 +290,15 @@ route('PUT', 'profile', async (req, _p, body) => {
   const msg = body.msgPrice === 0 || body.msgPrice === '0' ? 0 : int(body.msgPrice, PRICE_MIN, PRICE_MAX, `Set a message price ${range(PRICE_MAX)}.`);
   const customOn = bool(body.customOn);
   const custom = customOn ? int(body.customPrice, PRICE_MIN, CUSTOM_MAX, `Set a custom price ${range(CUSTOM_MAX)}.`) : null;
-  if (!Array.isArray(body.media)) throw bad('Add at least one public photo, video or sample art.');
-  const tiers = body.media.map((m) => (m && m.tier === 'premium' ? 'premium' : 'public'));
-  if (!tiers.includes('public')) throw bad('Add at least one public photo, video or sample art.');
+  // The avatar is one photo; the background is the full-screen media shown in the feed and on the profile cover.
+  if (!body.avatar || typeof body.avatar !== 'object') throw bad('Add a profile photo.', 'no_avatar');
+  if (!Array.isArray(body.media) || !body.media.length) throw bad('Add at least one background photo, video or sample art.', 'no_media');
 
   const removed = await tx(async (c) => {
-    const items = await claimItems(c, user.id, body.media, MAX_MEDIA, true);
+    const [av] = await claimItems(c, user.id, [body.avatar], 1, ['avatar']);
+    if (av.kind === 'video') throw bad('Use a photo for your profile picture, not a video.', 'avatar_video');
+    const items = await claimItems(c, user.id, body.media, MAX_MEDIA, ['profile']);
+    if (av.id && items.some((it) => it.id === av.id)) throw bad('Use a different photo for your profile picture and your background.');
     await c.query(
       `insert into profiles (user_id, name, age, city, bio, interests, premium_price, msg_price, custom_on, custom_price, pos_x, pos_y)
        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, coalesce($10::int, $13::int), $11, $12)
@@ -300,24 +308,33 @@ route('PUT', 'profile', async (req, _p, body) => {
          custom_price = coalesce($10::int, profiles.custom_price), updated_at = now()`,
       [user.id, name, age, city, bio, interests, premium, msg, customOn, custom, 0.12 + Math.random() * 0.76, 0.14 + Math.random() * 0.42, CUSTOM_DEFAULT]
     );
+    let avatarId = av.id;
+    if (avatarId) {
+      await c.query(`update media set placement = 'avatar', position = 0, tier = 'public', post_id = null where id = $1 and owner_id = $2`, [avatarId, user.id]);
+    } else {
+      avatarId = newId('m_');
+      await c.query(`insert into media (id, owner_id, kind, seed, tier, placement, position) values ($1, $2, 'art', $3, 'public', 'avatar', 0)`, [avatarId, user.id, av.art]);
+    }
+    await c.query('update profiles set avatar_id = $2 where user_id = $1', [user.id, avatarId]);
     const keep = [];
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
       if (it.id) {
-        await c.query(`update media set placement = 'profile', position = $3, tier = $4 where id = $1 and owner_id = $2`, [it.id, user.id, i, tiers[i]]);
+        await c.query(`update media set placement = 'profile', position = $3, tier = 'public', post_id = null where id = $1 and owner_id = $2`, [it.id, user.id, i]);
         keep.push(it.id);
       } else {
         const mid = newId('m_');
         await c.query(
-          `insert into media (id, owner_id, kind, seed, tier, placement, position) values ($1, $2, 'art', $3, $4, 'profile', $5)`,
-          [mid, user.id, it.art, tiers[i], i]
+          `insert into media (id, owner_id, kind, seed, tier, placement, position) values ($1, $2, 'art', $3, 'public', 'profile', $4)`,
+          [mid, user.id, it.art, i]
         );
         keep.push(mid);
       }
     }
     const gone = await c.query(
-      `delete from media where owner_id = $1 and placement = 'profile' and not (id = any($2::text[])) returning pathname`,
-      [user.id, keep]
+      `delete from media where owner_id = $1 and ((placement = 'profile' and not (id = any($2::text[]))) or (placement = 'avatar' and id <> $3))
+       returning pathname`,
+      [user.id, keep, avatarId]
     );
     await c.query(`update users set role = 'collected' where id = $1`, [user.id]);
     return gone.rows.map((x) => x.pathname);
@@ -326,29 +343,33 @@ route('PUT', 'profile', async (req, _p, body) => {
   return withState(user);
 });
 
+// A post is text with up to 4 photos or videos, public or premium (premium is for the creator's subscribers).
 route('POST', 'posts', async (req, _p, body) => {
   const { user } = await requireUser(req);
   await rateLimit(`posts:${user.id}`, 60, 3600);
   const tier = body.tier === 'premium' ? 'premium' : 'public';
-  const cap = oneLine(body.cap, 140, { label: 'Caption' });
+  const words = text(body.text, POST_TEXT_MAX, { label: 'Post' });
+  const raw = body.items === undefined || body.items === null ? [] : body.items;
+  if (!Array.isArray(raw)) throw bad('Invalid photos or videos.');
+  if (!words && !raw.length) throw bad('Write something or add a photo or video.', 'empty_post');
+  if (raw.length > MAX_POST_MEDIA) throw bad(`Add up to ${MAX_POST_MEDIA} photos or videos to a post.`);
   await tx(async (c) => {
     const p = await c.query('select 1 from profiles where user_id = $1 for update', [user.id]);
     if (!p.rows.length) throw bad('Set up your profile first.', 'no_profile');
-    const n = await c.query(`select count(*)::int as n, coalesce(max(position), -1) as top from media where owner_id = $1 and placement = 'profile'`, [user.id]);
-    const room = MAX_MEDIA - n.rows[0].n;
-    if (room <= 0) throw bad('Your profile is full. Delete a post to add a new one.');
-    const items = await claimItems(c, user.id, body.items, Math.min(room, MAX_MEDIA), false);
-    let pos = n.rows[0].top + 1;
-    for (const it of items) {
+    const items = raw.length ? await claimItems(c, user.id, raw, MAX_POST_MEDIA) : [];
+    const pid = newId('po_');
+    await c.query('insert into posts (id, owner_id, body, tier) values ($1, $2, $3, $4)', [pid, user.id, words, tier]);
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
       if (it.id) {
         await c.query(
-          `update media set placement = 'profile', position = $3, tier = $4, caption = $5, created_at = now() where id = $1 and owner_id = $2`,
-          [it.id, user.id, pos++, tier, cap]
+          `update media set placement = 'post', post_id = $3, position = $4, tier = $5, created_at = now() where id = $1 and owner_id = $2`,
+          [it.id, user.id, pid, i, tier]
         );
       } else {
         await c.query(
-          `insert into media (id, owner_id, kind, seed, tier, caption, placement, position) values ($1, $2, 'art', $3, $4, $5, 'profile', $6)`,
-          [newId('m_'), user.id, it.art, tier, cap, pos++]
+          `insert into media (id, owner_id, kind, seed, tier, placement, post_id, position) values ($1, $2, 'art', $3, $4, 'post', $5, $6)`,
+          [newId('m_'), user.id, it.art, tier, pid, i]
         );
       }
     }
@@ -357,22 +378,17 @@ route('POST', 'posts', async (req, _p, body) => {
   return withState(user);
 });
 
-route('POST', 'media/delete', async (req, _p, body) => {
+route('POST', 'posts/delete', async (req, _p, body) => {
   const { user } = await requireUser(req);
-  const mid = id(body.id, 'post');
-  const path = await tx(async (c) => {
-    const r = await c.query(`select id, tier, pathname from media where id = $1 and owner_id = $2 and placement = 'profile' for update`, [mid, user.id]);
+  const pid = id(body.id, 'post');
+  const paths = await tx(async (c) => {
+    const r = await c.query('select id from posts where id = $1 and owner_id = $2 for update', [pid, user.id]);
     if (!r.rows.length) throw new HttpError(404, 'not_found', 'That post is already gone.');
-    const m = r.rows[0];
-    if (m.tier === 'public') {
-      const n = await c.query(`select count(*)::int as n from media where owner_id = $1 and placement = 'profile' and tier = 'public'`, [user.id]);
-      if (n.rows[0].n < 2) throw bad('Keep at least one public post on your profile.');
-    }
-    await c.query('delete from media where id = $1', [mid]);
-    await c.query('update profiles set updated_at = now() where user_id = $1', [user.id]);
-    return m.pathname;
+    const m = await c.query(`select pathname from media where post_id = $1 and pathname is not null`, [pid]);
+    await c.query('delete from posts where id = $1', [pid]); // its media rows go with it
+    return m.rows.map((x) => x.pathname);
   });
-  await deleteBlobs([path]);
+  await deleteBlobs(paths);
   return withState(user);
 });
 
@@ -672,7 +688,7 @@ route('POST', 'deliveries', async (req, _p, body) => {
     if (!r.rows[0].buyer_id) throw bad('The person who asked for this has deleted their account.');
     const d = await c.query('select 1 from deliveries where purchase_id = $1', [purchaseId]);
     if (d.rows.length) throw new HttpError(409, 'already_delivered', 'You already delivered this request.');
-    const items = await claimItems(c, user.id, body.items, MAX_DELIVERY, false);
+    const items = await claimItems(c, user.id, body.items, MAX_DELIVERY);
     await c.query('insert into deliveries (purchase_id, seller_id, buyer_id, note) values ($1, $2, $3, $4)', [purchaseId, user.id, r.rows[0].buyer_id, note]);
     let pos = 0;
     for (const it of items) {

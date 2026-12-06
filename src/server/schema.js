@@ -313,12 +313,87 @@ create index if not exists profile_locations_user_idx on profile_locations (user
 create unique index if not exists profile_locations_name_idx on profile_locations (user_id, lower(name));
 `;
 
+// V6: a profile's media splits three ways.
+//  - avatar:     one profile photo (profiles.avatar_id -> a media row placed 'avatar').
+//  - background: the full-screen photos and videos shown in the feed and on the profile cover (placement
+//                'profile'). Always public.
+//  - posts:      text with up to 4 photos or videos each (media placed 'post' with post_id), public or premium.
+// Existing premium profile media each become a premium post, keeping their caption as the text and their date.
+const V6 = `
+create table if not exists posts (
+  id text primary key,
+  owner_id text not null references users(id) on delete cascade,
+  body text not null default '',
+  tier text not null default 'public' check (tier in ('public','premium')),
+  created_at timestamptz not null default now()
+);
+create index if not exists posts_owner_idx on posts (owner_id, created_at desc);
+alter table media add column if not exists post_id text references posts(id) on delete cascade;
+create index if not exists media_post_idx on media (post_id, position);
+alter table media drop constraint if exists media_placement_check;
+alter table media add constraint media_placement_check check (placement in ('pending','profile','avatar','post','delivery'));
+alter table profiles add column if not exists avatar_id text references media(id) on delete set null;
+
+insert into posts (id, owner_id, body, tier, created_at)
+  select 'po_' || id, owner_id, caption, 'premium', created_at from media where placement = 'profile' and tier = 'premium'
+  on conflict (id) do nothing;
+update media set placement = 'post', post_id = 'po_' || id, position = 0 where placement = 'profile' and tier = 'premium';
+update media set tier = 'public' where placement = 'profile';
+`;
+
+// Sample profiles get a drawn avatar and a few posts, and their (now premium-post) extras get some text.
+const SAMPLE_POSTS = {
+  'sample-maya': { avatar: 30, posts: [['Golden hour on the river again. Same spot every evening, never the same light twice.', [26], 0.5], ['Developing three rolls tonight. Fingers crossed for no light leaks.', [], 2]], premium: ['The outtakes I never post anywhere else.', 'Contact sheet from Sunday. Pick a favourite?'] },
+  'sample-ines': { avatar: 31, posts: [['Rooftop rehearsal at sunset. My knees disagree with the choreography.', [27, 28], 0.4], ['Sea swim at 7am. Cold, worth it.', [], 3]], premium: ['Backstage, before the lights go up.', 'A full run of the new piece.'] },
+  'sample-ama': { avatar: 32, posts: [['A new shelf of first editions just arrived. Come early on Saturday.', [29], 0.6], ['Running club does 10K on Sunday. All paces welcome, coffee after.', [], 1.5]], premium: ['My reading list for the month, with notes.'] },
+  'sample-kenji': { avatar: 33, posts: [['Tonight’s bar sketch. The bartender asked for a copy.', [34], 1]], premium: ['The full sketchbook from this month.'] },
+  'sample-theo': { avatar: 35, posts: [['Found a first pressing at the flea market for the price of a coffee.', [36, 37, 38], 2.2]], premium: ['Recipe card: my mole, start to finish.'] },
+  'sample-luca': { avatar: 39, posts: [['120 km before lunch. Espresso count: four.', [40], 3.1]], premium: ['Route maps from the Dolomites trip.'] },
+};
+
+async function seedV6(c) {
+  const now = Date.now();
+  for (const [uid, s] of Object.entries(SAMPLE_POSTS)) {
+    const has = await c.query('select 1 from profiles where user_id = $1', [uid]);
+    if (!has.rows.length) continue;
+    const av = `${uid}-av`;
+    await c.query(
+      `insert into media (id, owner_id, kind, seed, tier, placement, position) values ($1, $2, 'art', $3, 'public', 'avatar', 0)
+       on conflict (id) do nothing`,
+      [av, uid, s.avatar]
+    );
+    await c.query('update profiles set avatar_id = $2 where user_id = $1 and avatar_id is null', [uid, av]);
+    for (let i = 0; i < s.posts.length; i++) {
+      const [body, seeds, ago] = s.posts[i];
+      const pid = `po_${uid}-p${i}`;
+      const at = new Date(now - ago * DAY);
+      const ins = await c.query(
+        `insert into posts (id, owner_id, body, tier, created_at) values ($1, $2, $3, 'public', $4) on conflict (id) do nothing returning id`,
+        [pid, uid, body, at]
+      );
+      if (!ins.rows.length) continue;
+      for (let j = 0; j < seeds.length; j++) {
+        await c.query(
+          `insert into media (id, owner_id, kind, seed, tier, placement, post_id, position, created_at)
+           values ($1, $2, 'art', $3, 'public', 'post', $4, $5, $6) on conflict (id) do nothing`,
+          [`${uid}-p${i}m${j}`, uid, seeds[j], pid, j, at]
+        );
+      }
+    }
+    const prem = await c.query(`select id from posts where owner_id = $1 and tier = 'premium' and body = '' order by created_at, id`, [uid]);
+    for (let i = 0; i < prem.rows.length && i < s.premium.length; i++) {
+      await c.query('update posts set body = $2 where id = $1', [prem.rows[i].id, s.premium[i]]);
+    }
+  }
+}
+
 const MIGRATIONS = [
   { v: 1, sql: V1, seed: seedSamples },
   { v: 2, sql: V2 },
   { v: 3, sql: V3 },
   { v: 4, sql: V4 },
   { v: 5, sql: V5 },
+  { v: 6, sql: V6, seed: seedV6 },
 ];
 const LATEST = MIGRATIONS[MIGRATIONS.length - 1].v;
 

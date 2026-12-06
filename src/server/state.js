@@ -5,6 +5,7 @@ import { FEE, PLANS } from './money.js';
 import { renewDue } from './subscriptions.js';
 import { btcUsd } from './btcprice.js';
 const FEED_LIMIT = 200;
+const POSTS_SHOWN = 30; // newest posts per profile sent to the app
 const THREAD_KEEP = 200;
 
 const ms = (d) => (d ? new Date(d).getTime() : 0);
@@ -26,6 +27,12 @@ function mediaOut(row, urls) {
 
 function lockedOut(row) {
   return { id: null, t: row.kind === 'art' ? 'art' : row.kind, seed: 0, at: ms(row.created_at), cap: '', tier: 'premium', url: null, locked: true };
+}
+
+/** A post as the viewer may see it: a premium post they haven't unlocked keeps only its date and how many photos or videos it has. */
+function postOut(row, media, open) {
+  if (!open) return { id: row.id, at: ms(row.created_at), tier: 'premium', text: '', locked: true, media: media.map(lockedOut) };
+  return { id: row.id, at: ms(row.created_at), tier: row.tier, text: row.body || '', locked: false, media };
 }
 
 /** Everything the signed-in user's app needs, filtered to what they may see. */
@@ -121,11 +128,14 @@ export async function buildState(sessionUser) {
   const delivRows = delivR.rows;
   const delivIds = delivRows.map((d) => d.purchase_id);
 
-  const [mediaR, likeCountR, dmediaR, placesR] = await Promise.all([
+  const [mediaR, likeCountR, dmediaR, placesR, postsR, postCountR] = await Promise.all([
     pids.length
       ? q(
-          `select id, owner_id, kind, pathname, url, seed, caption, tier, position, created_at
-             from media where placement = 'profile' and owner_id = any($1::text[]) order by owner_id, position, created_at`,
+          `select m.id, m.owner_id, m.kind, m.pathname, m.url, m.seed, m.caption, m.tier, m.position, m.created_at, m.placement
+             from media m
+             left join profiles p on p.user_id = m.owner_id
+            where m.owner_id = any($1::text[]) and (m.placement = 'profile' or (m.placement = 'avatar' and m.id = p.avatar_id))
+            order by m.owner_id, m.position, m.created_at`,
           [pids]
         )
       : { rows: [] },
@@ -142,20 +152,65 @@ export async function buildState(sessionUser) {
     pids.length
       ? q('select id, user_id, name, pos_x, pos_y from profile_locations where user_id = any($1::text[]) order by created_at, id', [pids])
       : { rows: [] },
+    pids.length
+      ? q(
+          `select id, owner_id, body, tier, created_at from (
+             select id, owner_id, body, tier, created_at,
+                    row_number() over (partition by owner_id order by created_at desc, id desc) as n
+               from posts where owner_id = any($1::text[])) x
+            where n <= ${POSTS_SHOWN} order by owner_id, created_at desc, id desc`,
+          [pids]
+        )
+      : { rows: [] },
+    pids.length
+      ? q(
+          `select owner_id, count(*) filter (where tier = 'public')::int as pub, count(*) filter (where tier = 'premium')::int as prem
+             from posts where owner_id = any($1::text[]) group by owner_id`,
+          [pids]
+        )
+      : { rows: [] },
   ]);
+  const postIds = postsR.rows.map((r) => r.id);
+  const pmediaR = postIds.length
+    ? await q(
+        `select id, owner_id, kind, pathname, url, seed, caption, tier, position, created_at, post_id
+           from media where placement = 'post' and post_id = any($1::text[]) order by post_id, position`,
+        [postIds]
+      )
+    : { rows: [] };
 
   // Premium posts are visible while the viewer's subscription to that creator is paid up.
   const unlockedPremium = new Set(subsR.rows.filter((x) => x.kind === 'premium' && x.active).map((x) => x.creator_id));
   const canSee = (row) => row.tier !== 'premium' || row.owner_id === uid || unlockedPremium.has(row.owner_id);
-  const toSign = mediaR.rows.filter(canSee).concat(dmediaR.rows);
+  const toSign = mediaR.rows.filter(canSee).concat(dmediaR.rows, pmediaR.rows.filter(canSee));
   const urls = await mediaUrls(toSign);
 
   const mediaBy = new Map();
+  const avatarBy = new Map();
   for (const row of mediaR.rows) {
+    if (row.placement === 'avatar') {
+      avatarBy.set(row.owner_id, mediaOut(row, urls));
+      continue;
+    }
     const list = mediaBy.get(row.owner_id) || [];
     list.push(canSee(row) ? mediaOut(row, urls) : lockedOut(row));
     mediaBy.set(row.owner_id, list);
   }
+  const pmediaBy = new Map();
+  for (const row of pmediaR.rows) {
+    const list = pmediaBy.get(row.post_id) || [];
+    list.push(row);
+    pmediaBy.set(row.post_id, list);
+  }
+  const postsBy = new Map();
+  for (const row of postsR.rows) {
+    const open = canSee(row);
+    const media = (pmediaBy.get(row.id) || []).map((m) => (open ? mediaOut(m, urls) : m));
+    const list = postsBy.get(row.owner_id) || [];
+    list.push(postOut(row, media, open));
+    postsBy.set(row.owner_id, list);
+  }
+  const postCount = new Map(postCountR.rows.map((r) => [r.owner_id, r]));
   const likeCount = new Map(likeCountR.rows.map((r) => [r.profile_id, r.n]));
   const placesBy = new Map();
   for (const r of placesR.rows) {
@@ -180,7 +235,12 @@ export async function buildState(sessionUser) {
     msgPrice: p.msg_price,
     customOn: p.custom_on,
     customPrice: p.custom_price,
+    // avatar: the profile photo; media: the full-screen background; posts: newest first, POSTS_SHOWN at most.
+    avatar: avatarBy.get(p.user_id) || null,
     media: mediaBy.get(p.user_id) || [],
+    posts: postsBy.get(p.user_id) || [],
+    postCount: (postCount.get(p.user_id) || {}).pub || 0,
+    premiumCount: (postCount.get(p.user_id) || {}).prem || 0,
     available,
     availableSince: ms(p.available_since),
     availableUntil: paid ? ms(p.available_until) : 0,

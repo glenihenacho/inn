@@ -38,8 +38,10 @@ async function step(name, fn) {
 const toast = (page, re) => page.locator('.toast').filter({ hasText: re }).waitFor({ timeout: 10000 });
 async function tab(page, v) {
   // Full-screen views (profile, chat, wallet...) have no tab bar; go back until one shows.
-  await page.locator('nav.tabs, [data-act="back"]').first().waitFor();
-  for (let i = 0; i < 6 && !(await page.locator('nav.tabs').count()); i++) {
+  // A profile opened from the feed covers the feed, whose tab bar is hidden underneath it until the profile closes.
+  const bar = page.locator('.view:not(.under) nav.tabs');
+  await page.locator('.view:not(.under) nav.tabs, [data-act="back"]').first().waitFor();
+  for (let i = 0; i < 6 && !(await bar.count()); i++) {
     await page.locator('[data-act="back"]').first().click();
   }
   await page.locator(`nav.tabs [data-v="${v}"]`).click();
@@ -300,13 +302,20 @@ async function signup(page, role, name, email) {
       await slide.locator('.md video').waitFor({ state: 'attached' });
     });
 
-    await step('collector opens profile; premium is locked', async () => {
-      await B.locator(`.slide[data-pid="${aId}"] .lnk`).click();
-      await B.locator('.pn', { hasText: aName }).waitFor();
-      // The cover opens on the background item that was in focus in the feed (the second one, a video).
-      await B.locator('.cov .segs i').nth(1).and(B.locator('.cov .segs i.on')).waitFor();
-      await B.locator('.cov video').waitFor({ state: 'attached' });
-      await B.locator('.cov .covb[data-i="1"]').waitFor();
+    await step('collector opens profile over the media, which stays put; premium is locked', async () => {
+      const slide = B.locator(`.slide[data-pid="${aId}"]`), before = await slide.locator('.md').boundingBox();
+      await slide.locator('.lnk').click();
+      await B.locator('.view.over .pn', { hasText: aName }).waitFor();
+      await B.locator('.view.over.in').waitFor({ state: 'detached' });
+      // The profile slides up over the feed: the media in focus (the second item, a video) stays exactly where it was,
+      // the profile's cover is see-through with no media of its own and no position bars, and the feed's controls hide.
+      const after = await slide.locator('.md').boundingBox();
+      if (JSON.stringify(before) !== JSON.stringify(after)) throw new Error('media moved: ' + JSON.stringify({ before, after }));
+      await slide.locator('.md video').waitFor({ state: 'attached' });
+      if (await B.locator('.view.over .cov > :is(img, video, svg, .segs)').count()) throw new Error('the profile cover has its own media or position bars');
+      await B.locator('.view.over .cov .covb[data-i="1"]').waitFor();
+      await B.locator('.topb').waitFor({ state: 'hidden' });
+      if (!(await B.locator('.view.under').evaluate((e) => e.inert))) throw new Error('the feed under the profile is still interactive');
       await B.locator('.kv', { hasText: '2Posts' }).waitFor();
       if (await B.locator('.kv', { hasText: 'Likes' }).count()) throw new Error('likes are still shown');
       await B.locator('.pav img').waitFor();
@@ -321,20 +330,24 @@ async function signup(page, role, name, email) {
       await shot(B, '05-profile-locked');
     });
 
-    await step('stepping the background viewer moves the cover and the feed with it', async () => {
+    await step('stepping the background viewer moves the media behind the profile; back slides the profile away', async () => {
       await B.locator('.cov .covb').click();
       await B.locator('.vw .bar', { hasText: '2 of 3' }).waitFor();
       await B.locator('.vw .tz.r').click();
       await B.locator('.vw .bar', { hasText: '3 of 3' }).waitFor();
       await B.locator('.vw [data-act="vclose"]').click();
-      await B.locator('.cov .segs i').nth(2).and(B.locator('.cov .segs i.on')).waitFor();
-      await B.locator('.cov .covb[data-i="2"]').waitFor();
-      await B.locator('[data-act="back"]').first().click();
       const slide = B.locator(`.slide[data-pid="${aId}"]`);
+      await B.locator(`.slide[data-pid="${aId}"][data-i="2"]`).waitFor();
+      await B.locator('.view.over .cov .covb[data-i="2"]').waitFor();
+      await B.locator('[data-act="back"]').first().click();
+      await B.locator('.view.over').waitFor({ state: 'detached' });
+      await B.locator('.topb').waitFor();
+      if (await B.locator('.view').count() !== 1) throw new Error('the profile did not close');
       await slide.locator('.segs i').nth(2).and(slide.locator('.segs i.on')).waitFor();
+      if (Math.abs((await slide.boundingBox()).y) > 1) throw new Error('the feed moved off this person');
       await slide.locator('.irow .pm').click();
       await B.locator('.ptabs [data-v="Premium"][aria-selected="true"]').waitFor();
-      await B.locator('.cov .segs i').nth(2).and(B.locator('.cov .segs i.on')).waitFor();
+      await B.locator('.view.over .cov .covb[data-i="2"]').waitFor();
     });
 
     await step('collector tops up and unlocks premium', async () => {
@@ -377,6 +390,10 @@ async function signup(page, role, name, email) {
       await B.locator('.bub.me:not(.sending)', { hasText: 'Love your work' }).waitFor();
       await shot(B, '07-chat');
       await B.locator('[data-act="back"]').first().click();
+      // Back from the chat returns to the profile, still over the same person's media in the feed.
+      await B.locator('.view.over .pn', { hasText: aName }).waitFor();
+      await B.locator(`.view.under .slide[data-pid="${aId}"]`).waitFor();
+      if (Math.abs((await B.locator(`.slide[data-pid="${aId}"]`).boundingBox()).y) > 1) throw new Error('the feed under the profile is on someone else');
     });
 
     await step('collector requests a custom photo', async () => {

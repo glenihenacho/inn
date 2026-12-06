@@ -571,19 +571,67 @@ export function start(root) {
   let cur = null;
   const hist = [];
   const V = {};
-  function show(name, prm = {}) {
-    closeSheet(); closeViewer();
-    if (cur && cur.api && cur.api.unmount) { try { cur.api.unmount(); } catch (e) {} }
-    [...app.querySelectorAll('.view')].forEach(x => x.remove());
-    const el = document.createElement('div'); el.className = 'view';
-    app.prepend(el);
+  const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function newView(cls) { const el = document.createElement('div'); el.className = 'view' + (cls ? ' ' + cls : ''); return el; }
+  function mount(name, prm, el) {
     cur = {name, params: prm, el, api: {}};
     try { cur.api = V[name](el, prm) || {}; }
     catch (e) { console.error(e); el.innerHTML = `<div class="msg"><h2>Something went wrong</h2><p>Try another tab.</p></div>${S.uid ? navHtml('') : ''}`; }
+    return cur;
+  }
+  function unmount(v) { if (v && v.api && v.api.unmount) { try { v.api.unmount(); } catch (e) {} } }
+  // A view can sit over another one that stays mounted beneath it (a profile over the feed's media): `under`.
+  function cover(v, under) { v.under = under; under.el.classList.add('under'); under.el.inert = true; }
+  function show(name, prm = {}) {
+    closeSheet(); closeViewer();
+    if (cur) { unmount(cur.under); unmount(cur); }
+    [...app.querySelectorAll('.view')].forEach(x => x.remove());
+    let under = null;
+    if (prm.over) { const u = newView(); app.prepend(u); under = mount(prm.over.name, prm.over.params, u); }
+    const el = newView(under ? 'over' : '');
+    if (under) under.el.after(el); else app.prepend(el);
+    const v = mount(name, prm, el);
+    if (under) cover(v, under);
     schedule();
   }
   function go(name, prm) { if (cur) hist.push({name: cur.name, params: cur.params}); if (hist.length > 30) hist.shift(); show(name, prm); }
-  function back() { const h = hist.pop(); if (h) show(h.name, h.params); else if (S.uid) goTab('home'); else show('welcome'); }
+  // Slide `name` up over the current view, which stays where it is underneath (the feed keeps its media in place).
+  function rise(name, prm) {
+    closeSheet(); closeViewer();
+    app.querySelectorAll('.view.out').forEach(x => x.remove());
+    const under = cur;
+    under.params.at = prm.pid;
+    hist.push({name: under.name, params: {...under.params}}); if (hist.length > 30) hist.shift();
+    const el = newView('over');
+    under.el.after(el);
+    const v = mount(name, {...prm, over: {name: under.name, params: {...under.params}}}, el);
+    cover(v, under);
+    const sh = el.querySelector('.psh');
+    if (sh && !calm()) {
+      el.style.setProperty('--rise', Math.max(0, el.clientHeight - sh.offsetTop) + 'px');
+      el.classList.add('in');
+      sh.addEventListener('animationend', () => el.classList.remove('in'), {once: true});
+    }
+    schedule();
+  }
+  // Slide the top view back down and hand over to the view underneath, as it was left.
+  function sink() {
+    const v = cur, u = v.under, el = v.el;
+    closeSheet(); closeViewer();
+    unmount(v);
+    cur = u;
+    u.el.classList.remove('under'); u.el.inert = false;
+    refresh();
+    const sh = el.querySelector('.psh');
+    if (!sh || calm()) { el.remove(); return; }
+    el.style.setProperty('--sink', Math.max(0, el.getBoundingClientRect().bottom - sh.getBoundingClientRect().top) + 'px');
+    el.classList.remove('in'); el.classList.add('out');
+    setTimeout(() => el.remove(), 300);
+  }
+  function back() {
+    if (cur && cur.under) { const h = hist[hist.length - 1]; if (h && h.name === cur.under.name) hist.pop(); sink(); return; }
+    const h = hist.pop(); if (h) show(h.name, h.params); else if (S.uid) goTab('home'); else show('welcome');
+  }
   function goTab(v) {
     hist.length = 0;
     if (!S.uid) { show('welcome'); return; }
@@ -596,6 +644,7 @@ export function start(root) {
   function refresh() {
     if (!S.ready || !cur) return;
     if (cur.api && cur.api.update) { try { cur.api.update(); } catch (e) { console.error(e); } }
+    if (cur.under && cur.under.api.focus) { try { cur.under.api.focus(); } catch (e) { console.error(e); } }
     const nav = cur.el.querySelector('nav.tabs');
     if (nav) nav.outerHTML = navHtml(cur.api.nav || '');
     if (sheet && sheet.live) drawSheet();
@@ -606,7 +655,7 @@ export function start(root) {
   const focusOf = pid => { const p = S.profiles.get(pid), n = p ? pub(p).length : 0; return Math.max(0, Math.min(S.mIdx[pid] || 0, n - 1)); };
   function slideHtml(p) {
     const L = pub(p), i = focusOf(p.id), n = p.premiumCount;
-    return `<section class="slide" data-pid="${esc(p.id)}" aria-label="${esc(p.name)}"><div class="md">${mediaHtml(L[i])}</div><div class="st"></div><div class="sh"></div>
+    return `<section class="slide" data-pid="${esc(p.id)}" data-i="${i}" aria-label="${esc(p.name)}"><div class="md">${mediaHtml(L[i])}</div><div class="st"></div><div class="sh"></div>
 <div class="segs">${L.length > 1 ? L.map((_, j) => `<i class="${j === i ? 'on' : ''}"></i>`).join('') : ''}</div>${p.sample ? '<span class="tag">Sample profile</span>' : ''}
 <button class="tz l" data-act="tap" data-d="-1" aria-label="Previous photo or video"></button><button class="tz r" data-act="tap" data-d="1" aria-label="Next photo or video"></button>
 <div class="info"><div class="nmr"><h2 class="nm">${esc(p.name)}, ${p.age}</h2><span class="cb">${collectPill(p)}</span></div>
@@ -633,9 +682,13 @@ ${p.bio ? `<p class="bio">${esc(p.bio)}</p>` : ''}${p.interests.length ? `<div c
     const L = pub(p), was = focusOf(pid), i = Math.max(0, Math.min(L.length - 1, was + d));
     if (i === was) return;
     S.mIdx[pid] = i;
+    showItem(s, L, i);
+    if (cur && cur.api.play) cur.api.play();
+  }
+  function showItem(s, L, i) {
+    s.dataset.i = i;
     s.querySelector('.md').innerHTML = mediaHtml(L[i]);
     s.querySelectorAll('.segs i').forEach((x, j) => x.classList.toggle('on', j === i));
-    if (cur && cur.api.play) cur.api.play();
   }
 
   // Top-ups that cover a payment of `sats`: the exact shortfall (rounded up to 1,000 sats) and dollar amounts above it.
@@ -1022,7 +1075,7 @@ ${S.uid ? '<p class="fine">You can switch sides any time from Me.</p>' : `<p cla
     S.feedTab = tab;
     el.innerHTML = `<div class="fw"><div class="feed"></div><div class="topb"><button class="ib" data-act="filters" aria-label="Filters"></button><div class="ftabs" role="tablist" aria-label="Feed">${ftabs(tab)}</div><button class="ib" data-act="search" aria-label="Search">${ic('search')}</button></div><button class="ib mute" data-act="mute" aria-label="Turn sound on" hidden></button></div>${navHtml('home')}`;
     const feed = el.querySelector('.feed'), muteB = el.querySelector('.mute'), fb = el.querySelector('[data-act=filters]');
-    let sig = null, curPid = null;
+    let sig = null, curPid = prm.at || null;
     const slideOf = pid => pid ? feed.querySelector(`.slide[data-pid="${CSS.escape(pid)}"]`) : null;
     const play = () => {
       const cs = slideOf(curPid);
@@ -1031,7 +1084,16 @@ ${S.uid ? '<p class="fine">You can switch sides any time from Me.</p>' : `<p cla
       muteB.innerHTML = ic(S.muted ? 'mute' : 'sound', 20);
       muteB.setAttribute('aria-label', S.muted ? 'Turn sound on' : 'Turn sound off');
     };
-    const io = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { curPid = e.target.dataset.pid; play(); } }, {root: feed, threshold: .6});
+    const io = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { curPid = prm.at = e.target.dataset.pid; play(); } }, {root: feed, threshold: .6});
+    // Keep each slide on its focused item when the focus moves elsewhere (stepping the viewer from a profile).
+    const focus = () => {
+      let moved = false;
+      for (const s of feed.querySelectorAll('.slide')) {
+        const p = S.profiles.get(s.dataset.pid), i = p ? focusOf(p.id) : 0;
+        if (p && +s.dataset.i !== i) { showItem(s, pub(p), i); moved = true; }
+      }
+      if (moved) play();
+    };
     const update = () => {
       fb.innerHTML = ic('filter') + (filtering() ? '<span class="fdot"></span>' : '');
       const list = feedList(tab), ns = list.map(p => p.id + ':' + p.updatedAt + ':' + p.media.length + ':' + pub(p).map(m => m.id || m.seed).join(',')).join('|');
@@ -1053,10 +1115,11 @@ ${S.uid ? '<p class="fine">You can switch sides any time from Me.</p>' : `<p cla
           s.querySelector('.avs').innerHTML = avNow(p) ? AVAIL : '';
           s.querySelector('.wh').textContent = where(p);
         }
+        focus();
       }
     };
     update();
-    return {update, play, nav: 'home', unmount() { io.disconnect(); for (const v of feed.querySelectorAll('video')) v.pause(); }};
+    return {update, play, focus, nav: 'home', unmount() { io.disconnect(); for (const v of feed.querySelectorAll('video')) v.pause(); }};
   };
 
   V.collection = el => {
@@ -1077,7 +1140,8 @@ ${S.uid ? '<p class="fine">You can switch sides any time from Me.</p>' : `<p cla
     return `<div class="rq"><div class="top"><span class="th ico">${ic(x.mt === 'video' ? 'play' : 'image', 18)}</span><span class="t"><span class="a">Custom ${x.mt === 'video' ? 'video' : 'photo'}</span><span class="b">${fmtDT(x.at)}, ${usd(usdOf(x))}</span></span><span class="${dv ? 'st-ok' : 'st-w'} sm">${dv ? 'Delivered' : 'Waiting'}</span></div><p class="note">${esc(x.note)}</p>${dv ? `${dv.note ? `<p class="sm mut">${esc(p.name)}: ${esc(dv.note)}</p>` : ''}<div class="g3">${dv.media.map((m, i) => tileHtml(p.id, 'custom:' + x.id, m, i)).join('')}</div>` : ''}</div>`;
   }
   V.profile = (el, prm) => {
-    const pid = prm.pid;
+    // Over the feed, the cover is see-through: the feed's media shows behind it, unmoved, without the position bars.
+    const pid = prm.pid, over = !!prm.over;
     const tabOf = t => t === 'Public' ? 'Posts' : ['Posts', 'Premium', 'Custom'].includes(t) ? t : 'Posts';
     let tab = tabOf(prm.tab), sig = '';
     const render = force => {
@@ -1102,14 +1166,14 @@ ${S.uid ? '<p class="fine">You can switch sides any time from Me.</p>' : `<p cla
         content = (p.customOn ? `<div class="pw"><div class="pwh">${ic('spark', 20)}<b>Request a custom</b></div><p class="mut">A photo or video ${esc(p.name)} makes just for you. Only you can see it.</p><div class="price"><span class="big">${usdC(p.customPrice)}</span><span class="mut">per request, paid in bitcoin</span></div><button class="btn pri wide" data-act="custom" data-pid="${esc(pid)}">Request custom</button></div>` : `<p class="mut pad">${esc(p.name)} isn’t taking custom requests right now.</p>`)
           + (reqs.length ? `<div class="sec-t">Your requests</div>${reqs.map(x => reqCard(p, x)).join('')}` : '');
       }
-      paint(el, `<div class="scr"><div class="cov">${mediaHtml(L[ci], {play: true})}${L.length > 1 ? `<div class="segs">${L.map((_, j) => `<i class="${j === ci ? 'on' : ''}"></i>`).join('')}</div>` : ''}${L.length ? `<button class="covb" data-act="view" data-pid="${esc(pid)}" data-sc="public" data-i="${ci}" aria-label="Open ${esc(p.name)}’s photos and videos, ${ci + 1} of ${L.length}"></button>` : ''}<button class="ib fl" style="left:10px" data-act="back" aria-label="Back">${ic('back')}</button>${p.sample ? '<span class="tag" style="top:calc(22px + var(--sat));left:64px">Sample profile</span>' : ''}${own ? '' : `<button class="ib fl" style="right:10px" data-act="person" data-uid="${esc(pid)}" aria-label="More options">${ic('more')}</button>`}</div>
+      paint(el, `<div class="scr"><div class="cov${over ? ' see' : ''}">${over ? '' : mediaHtml(L[ci], {play: true})}${!over && L.length > 1 ? `<div class="segs">${L.map((_, j) => `<i class="${j === ci ? 'on' : ''}"></i>`).join('')}</div>` : ''}${L.length ? `<button class="covb" data-act="view" data-pid="${esc(pid)}" data-sc="public" data-i="${ci}" aria-label="Open ${esc(p.name)}’s photos and videos, ${ci + 1} of ${L.length}"></button>` : ''}<button class="ib fl" style="left:10px" data-act="back" aria-label="Back">${ic('back')}</button>${p.sample ? '<span class="tag" style="top:calc(22px + var(--sat));left:64px">Sample profile</span>' : ''}${own ? '' : `<button class="ib fl" style="right:10px" data-act="person" data-uid="${esc(pid)}" aria-label="More options">${ic('more')}</button>`}</div><div class="psh">
 <div class="pb"><div class="pav">${thumbOf(p.id)}</div>
 <div><h1 class="pn">${esc(p.name)}, ${p.age}</h1><div class="meta mut" style="margin-top:6px">${ic('pin', 15)}<span>${esc(p.city)}</span>${avNow(p) ? AVAIL : ''}</div>${avNow(p) && p.places.length ? `<p class="sm mut" style="margin-top:6px">Available in ${esc(listJoin([p.city, ...p.places.map(l => l.name)]))}</p>` : ''}</div>
 <div class="kv"><div><b>${p.postCount + p.premiumCount}</b><span>Posts</span></div></div>
 ${p.bio ? `<p class="txt">${esc(p.bio)}</p>` : ''}${p.interests.length ? `<div class="chips">${p.interests.map(x => `<span class="chip">${esc(x)}</span>`).join('')}</div>` : ''}
 ${own ? `<p class="note">This is how collectors see your profile.${p.hidden ? ' It’s hidden from others while a report is reviewed.' : ''}</p>` : `<div class="row2">${col ? `<button class="btn go" data-act="ctoggle" data-pid="${esc(pid)}" aria-pressed="true">${ic('check', 18, 2.6)}Collected</button>` : `<button class="btn pri" data-act="ctoggle" data-pid="${esc(pid)}" aria-pressed="false">${ic('plus', 18, 2.4)}Collect</button>`}<button class="btn sec" data-act="chat" data-pid="${esc(pid)}">${mOpen ? 'Message' : `${ic('lock', 16)}Message · ${usdC(p.msgPrice)}`}</button></div>`}</div>
 <div class="ptabs" role="tablist">${['Posts', 'Premium', 'Custom'].map(t => `<button role="tab" aria-selected="${t === tab}" class="${t === tab ? 'on' : ''}" data-act="set" data-v="${t}">${t === 'Premium' && !open && p.premiumCount ? ic('lock', 14, 2.4) + ' ' : ''}${t}</button>`).join('')}</div>
-${content}<div style="height:16px"></div></div>`);
+${content}<div style="height:16px"></div></div></div>`);
     };
     render(true);
     return {update: () => render(false), set: v => { tab = tabOf(v); render(true); }};
@@ -1546,6 +1610,9 @@ ${pickerControls('ufile')}
       const pid = t.dataset.pid, tab = t.dataset.tab;
       if (!S.profiles.has(pid)) return;
       if (cur && cur.name === 'profile' && cur.params.pid === pid) { closeSheet(); closeViewer(); if (tab && cur.api.set) cur.api.set(tab); return; }
+      // From the feed, the profile slides up over that person's media, which stays exactly where it is.
+      const s = t.closest('.slide');
+      if (cur && cur.name === 'feed' && !cur.under && s && s.dataset.pid === pid) return rise('profile', {pid, tab});
       go('profile', {pid, tab});
     },
     chat: t => {
@@ -1615,9 +1682,9 @@ ${pickerControls('ufile')}
     const t = e.target;
     if (t && (t.tagName === 'IMG' || t.tagName === 'VIDEO')) { const d = document.createElement('div'); d.className = 'ph'; t.replaceWith(d); }
   }, true);
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (VW) closeViewer(); else if (sheet) closeSheet(); } });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (VW) closeViewer(); else if (sheet) closeSheet(); else if (cur && cur.under) back(); } });
 
-  function status(h) { closeSheet(); closeViewer(); if (cur && cur.api && cur.api.unmount) { try { cur.api.unmount(); } catch (e) {} } [...app.querySelectorAll('.view')].forEach(x => x.remove()); const el = document.createElement('div'); el.className = 'view'; el.innerHTML = `<div class="msg">${h}</div>`; app.prepend(el); cur = null; }
+  function status(h) { closeSheet(); closeViewer(); if (cur) { unmount(cur.under); unmount(cur); } [...app.querySelectorAll('.view')].forEach(x => x.remove()); const el = document.createElement('div'); el.className = 'view'; el.innerHTML = `<div class="msg">${h}</div>`; app.prepend(el); cur = null; }
   function enterApp(role) {
     S.ready = true;
     hist.length = 0;

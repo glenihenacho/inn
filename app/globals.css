@@ -15,7 +15,7 @@ h1,h2,h3{font-family:"Inter Tight",Inter,sans-serif;font-weight:700;margin:0;let
 p{margin:0}
 #app{position:relative;height:100%;max-width:440px;margin:0 auto;background:var(--bg);overflow:hidden}
 @media(min-width:480px){#app{box-shadow:0 0 0 1px #1f1f24}}
-.view{position:absolute;inset:0;display:flex;flex-direction:column}
+.view{position:absolute;inset:0;display:flex;flex-direction:column;isolation:isolate}
 .scr{flex:1;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;position:relative}
 .scr::-webkit-scrollbar,.feed::-webkit-scrollbar,.hs::-webkit-scrollbar,.msgs::-webkit-scrollbar,.sheet::-webkit-scrollbar,.segc::-webkit-scrollbar{display:none}
 .mut{color:var(--mut)}
@@ -297,7 +297,7 @@ p{margin:0}
 .msg h2{font-size:22px}
 .spin{width:28px;height:28px;border-radius:50%;border:3px solid #2e2e35;border-top-color:#fff;animation:sp .9s linear infinite}
 @keyframes sp{to{transform:rotate(360deg)}}
-@media(prefers-reduced-motion:reduce){.ov,.toast{animation:none}.sw i{transition:none}.spin{animation-duration:3s}}
+@media(prefers-reduced-motion:reduce){.ov,.toast{animation:none}.topb,.mute,.slide>:not(.md),.tabs{transition:none}.sw i{transition:none}.spin{animation-duration:3s}}
 
 /* ---- production additions ---- */
 #app:empty{display:flex;align-items:center;justify-content:center}
@@ -380,3 +380,15 @@ p{margin:0}
 .cov::before,.wel::before{content:"";position:absolute;left:0;right:0;top:0;height:calc(var(--sat) * 2);background:linear-gradient(rgba(0,0,0,.5),rgba(0,0,0,0));z-index:2;pointer-events:none}
 /* Screens that end in scrolling content, with no tab bar or footer below, keep clear of the home indicator */
 .view>.scr:last-child{padding-bottom:var(--sab)}
+/* A profile opened from the feed slides up over that person's media, which stays where it is: the cover is see-through. */
+.topb,.mute,.slide>:not(.md),.tabs{transition:opacity .25s,visibility .25s}
+.view.under .topb,.view.under .mute,.view.under .slide>:not(.md),.view.under .tabs{opacity:0;visibility:hidden}
+.view.over>.scr{display:flex;flex-direction:column;padding-bottom:0}
+.view.over .cov.see{background:none}
+.view.over .psh{flex:1 0 auto;background:var(--bg);padding-bottom:var(--sab)}
+.view.over.in .psh{animation:rise .34s cubic-bezier(.2,.8,.2,1)}
+.view.over.in .cov>*{animation:fade .34s ease-out}
+.view.over.out{pointer-events:none}
+.view.over.out .psh{transform:translateY(var(--sink));transition:transform .28s cubic-bezier(.4,0,.9,.6)}
+.view.over.out .cov>*{opacity:0;transition:opacity .2s}
+@keyframes rise{from{transform:translateY(var(--rise))}}

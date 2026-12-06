@@ -612,6 +612,28 @@ async function signup(page, role, name, email) {
       await B.locator('h1.brand').waitFor();
     });
 
+    await step('on notched phones media runs behind the status bar, controls stay clear', async () => {
+      const cdp = await A.context().newCDPSession(A);
+      await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 47, bottom: 34 } });
+      try {
+        await A.locator('nav.tabs [data-v="me"]').click();
+        await A.locator('.nrow').waitFor();
+        const cov = await A.locator('.cov').boundingBox(), more = await A.locator('.cov .ib.fl').boundingBox(), tabs = await A.locator('nav.tabs').boundingBox(), vh = A.viewportSize().height;
+        if (cov.y !== 0 || cov.height !== 210 + 47) throw new Error('cover does not run behind the status bar ' + JSON.stringify(cov));
+        if (more.y < 47) throw new Error('more button is under the status bar ' + JSON.stringify(more));
+        if (Math.round(tabs.y + tabs.height) !== vh || tabs.height !== 62 + 34) throw new Error('tab bar does not clear the home indicator ' + JSON.stringify(tabs));
+        await A.locator('nav.tabs [data-v="home"]').click();
+        await A.locator('.feed .slide').first().waitFor();
+        const md = await A.locator('.feed .slide .md').first().boundingBox(), top = await A.locator('.topb').boundingBox();
+        if (md.y !== 0) throw new Error('feed media does not start at the top edge ' + JSON.stringify(md));
+        if (top.y < 47) throw new Error('feed tabs are under the status bar ' + JSON.stringify(top));
+        await shot(A, '12b-notch-feed');
+      } finally {
+        await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: {} });
+        await cdp.detach();
+      }
+    });
+
     await step('desktop layout centers the phone column', async () => {
       await M.goto(BASE);
       await M.locator('nav.tabs').waitFor();

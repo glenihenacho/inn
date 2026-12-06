@@ -565,7 +565,22 @@ export function start(root) {
     return `<nav class="tabs" aria-label="Main">${t('home', 'Home', 'home')}${t('alerts', 'Alerts', 'bell', a)}${mid}${t('inbox', 'Inbox', 'chat', m)}${t('me', 'Me', 'user')}</nav>`;
   }
   const ftabs = on => [['collected', 'Collected'], ['explore', 'Explore'], ['available', 'Available']].map(([k, l]) => `<button role="tab" aria-selected="${k === on}" class="${k === on ? 'on' : ''}" data-act="ftab" data-v="${k}">${l}</button>`).join('');
-  function paint(el, html) { const s = el.querySelector('.scr'), t = s ? s.scrollTop : 0; el.innerHTML = html; const n = el.querySelector('.scr'); if (n && t) n.scrollTop = t; }
+  // Repaint a view, keeping where it was scrolled to, including how far each row of filter pills was scrolled sideways.
+  function paint(el, html) {
+    const s = el.querySelector('.scr'), t = s ? s.scrollTop : 0, onOf = x => { const o = x.querySelector('.sc.on'); return o ? o.dataset.v : ''; };
+    const rows = [...el.querySelectorAll('.segc')].map(x => ({l: x.scrollLeft, on: onOf(x)}));
+    el.innerHTML = html;
+    const n = el.querySelector('.scr'); if (n && t) n.scrollTop = t;
+    el.querySelectorAll('.segc').forEach((x, i) => { const r = rows[i]; if (r) x.scrollLeft = r.l; if (!r || r.on !== onOf(x)) pillInView(x); });
+  }
+  // When a row of pills is wider than the screen, bring the chosen one fully into view.
+  function pillInView(row) {
+    const o = row.querySelector('.sc.on');
+    if (!o || row.scrollWidth <= row.clientWidth) return;
+    const a = row.getBoundingClientRect(), b = o.getBoundingClientRect();
+    if (b.left < a.left + 16) row.scrollLeft -= a.left + 16 - b.left;
+    else if (b.right > a.right - 16) row.scrollLeft += b.right - (a.right - 16);
+  }
   const tileHtml = (pid, sc, m, i, badge) => `<button class="tile" data-act="view" data-pid="${esc(pid)}" data-sc="${esc(sc)}" data-i="${i}" aria-label="Open">${mediaHtml(m)}${m.t === 'video' ? `<span class="vi">${ic('play', 14)}</span>` : ''}${badge && m.tier === 'premium' ? `<span class="pmb">${ic('lock', 11, 2.6)}Premium</span>` : ''}</button>`;
 
   let cur = null;

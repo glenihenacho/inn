@@ -54,6 +54,7 @@ p{margin:0}
 .sc{height:38px;padding:0 15px;border-radius:999px;border:1.5px solid #3c3c45;background:none;font-size:14px;font-weight:600;color:var(--ink);white-space:nowrap}
 .sc.on{background:#fff;border-color:#fff;color:var(--bg)}
 .segc{display:flex;gap:8px;padding:0 16px;overflow-x:auto;scrollbar-width:none;flex:none}
+.segc>.sc{flex:none} /* pills keep their size; the row scrolls sideways when they don't fit */
 .wrap{display:flex;gap:8px;flex-wrap:wrap}
 .lab{font-size:13px;color:var(--mut)}
 .big{font-family:"Inter Tight",Inter,sans-serif;font-size:clamp(30px,9vw,36px);font-weight:700;letter-spacing:-.02em;line-height:1.05;white-space:nowrap}

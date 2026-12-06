@@ -46,6 +46,24 @@ async function tab(page, v) {
   }
   await page.locator(`nav.tabs [data-v="${v}"]`).click();
 }
+// Every row of filter pills on screen: no pill is squeezed narrower than its label and padding, and all are one height.
+async function pillsOk(page) {
+  const rows = await page.evaluate(() => [...document.querySelectorAll('.view:not(.under) .segc')].map((r) => ({
+    cw: r.clientWidth, sw: r.scrollWidth,
+    pills: [...r.children].map((c) => {
+      const range = document.createRange(), cs = getComputedStyle(c);
+      range.selectNodeContents(c);
+      const room = c.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+      return { t: c.textContent, squeezed: room + 0.5 < range.getBoundingClientRect().width, h: Math.round(c.getBoundingClientRect().height), pad: parseFloat(cs.paddingLeft) };
+    }),
+  })));
+  if (!rows.length) throw new Error('no pill rows on screen');
+  for (const r of rows) {
+    const bad = r.pills.filter((p) => p.squeezed || p.pad < 15 || p.h !== r.pills[0].h);
+    if (bad.length) throw new Error('squeezed pills: ' + JSON.stringify(r));
+  }
+  return rows;
+}
 const shot = (page, name) => page.screenshot({ path: path.join(SHOTS, name + '.png') });
 
 async function lastCode(email) {
@@ -419,7 +437,24 @@ async function signup(page, role, name, email) {
       await A.locator('.li', { hasText: 'collected you' }).waitFor();
       await A.locator('.li', { hasText: 'subscribed to your premium posts' }).waitFor();
       await A.locator('.li', { hasText: 'requested a custom photo' }).waitFor();
+      await pillsOk(A);
       await shot(A, '08-alerts');
+      // On a narrow phone the pills keep their size and the row scrolls; the chosen one stays fully in view.
+      await A.setViewportSize({ width: 320, height: 844 });
+      try {
+        const [row] = await pillsOk(A);
+        if (!(row.sw > row.cw)) throw new Error('the Alerts pills should scroll at 320px ' + JSON.stringify(row));
+        await A.locator('.segc .sc[data-v="Activity"]').click();
+        await A.locator('.segc .sc.on[data-v="Activity"]').waitFor();
+        const vis = await A.evaluate(() => { const r = document.querySelector('.segc').getBoundingClientRect(), b = document.querySelector('.segc .sc.on').getBoundingClientRect(); return b.left >= r.left && b.right <= r.right; });
+        if (!vis) throw new Error('the chosen pill scrolled out of view');
+        await pillsOk(A);
+        await shot(A, '08b-alerts-narrow');
+        await A.locator('.segc .sc[data-v="All"]').click();
+        await A.locator('.segc .sc.on[data-v="All"]').waitFor();
+      } finally {
+        await A.setViewportSize({ width: 390, height: 844 });
+      }
     });
 
     await step('creator replies in the inbox; collector receives it live', async () => {
@@ -468,6 +503,7 @@ async function signup(page, role, name, email) {
         await A.locator(`.dsh .sc.on[data-v="${k}"]`).waitFor();
         await A.locator('.sums', { hasText: `$24 from 1 supporter ${when}` }).waitFor();
       }
+      await pillsOk(A);
       await shot(A, '09a-dashboard');
       // A supporter opens the conversation with them.
       await ben.click();
@@ -517,6 +553,7 @@ async function signup(page, role, name, email) {
       await A.locator('.hd.dash [aria-label="Transaction history"]').click();
       await A.locator('h1', { hasText: 'Earnings' }).waitFor();
       await A.locator('nav.tabs [data-v="home"][aria-current="page"]').waitFor();
+      await pillsOk(A);
       await A.locator('.card .big', { hasText: /₿0\.00024(?!\d)/ }).waitFor();
       await A.locator('.card .kv', { hasText: '$24' }).waitFor(); // 80% of $10 + $4 + $16
       await A.locator('.li', { hasText: 'requested a custom photo' }).filter({ hasText: '+$12.80' }).waitFor();

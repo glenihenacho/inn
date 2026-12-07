@@ -525,6 +525,8 @@ export function start(root) {
     VW.el.innerHTML = `<div class="bar"><button class="ib" data-act="vclose" aria-label="Close">${ic('close')}</button><span class="sm mut">${post && post.tier === 'premium' ? 'Premium · ' : ''}${VW.i + 1} of ${list.length}</span><span style="width:44px"></span></div><div class="md">${mediaHtml(m, {play: true})}<button class="tz l" data-act="vstep" data-d="-1" aria-label="Previous"></button><button class="tz r" data-act="vstep" data-d="1" aria-label="Next"></button></div>${cap ? `<p class="cap">${esc(cap)}</p>` : ''}`;
     const v = VW.el.querySelector('video');
     if (v) { v.controls = true; v.muted = S.muted; }
+    adoptIn(VW.el.querySelector('.md'));
+    warmAround(list, VW.i);
   }
   function closeViewer() { if (VW) { VW.el.remove(); VW = null; } }
   function stepViewer(d) {
@@ -704,40 +706,98 @@ ${p.bio ? `<p class="bio">${esc(p.bio)}</p>` : ''}${p.interests.length ? `<div c
   }
   function showItem(s, L, i) {
     s.dataset.i = i;
-    s.querySelector('.md').innerHTML = mediaHtml(L[i]);
+    const md = s.querySelector('.md');
+    md.innerHTML = mediaHtml(L[i]);
+    adoptIn(md);
     s.querySelectorAll('.segs i').forEach((x, j) => x.classList.toggle('on', j === i));
   }
 
-  // A sideways swipe steps background media too, as tapping its sides does: on a feed slide, on a profile's cover
-  // (or the feed media showing through it) and in the full-screen viewer. Up-and-down moves are left to scrolling.
-  const pubLen = pid => { const p = S.profiles.get(pid); return p ? pub(p).length : 0; };
-  function swipeOn(t) {
-    const s = t.closest && t.closest('.feed .slide');
-    if (s) {
-      const pid = s.dataset.pid, n = pubLen(pid);
-      return n > 1 ? {i: focusOf(pid), n, el: () => s.querySelector('.md'), step: d => stepMedia(s, pid, d)} : null;
+  // The photos and videos either side of the one showing load ahead of time (a few are kept). When one comes up,
+  // its loaded element moves on screen instead of a fresh copy, so stepping to it shows it at once, not black first.
+  const WARM = new Map();
+  function warm(m) {
+    const u = m && m.t !== 'art' ? safeUrl(m.url) : null;
+    if (!u) return null;
+    let w = WARM.get(u);
+    if (w) WARM.delete(u);
+    else if (m.t === 'video') {
+      w = document.createElement('video');
+      w.defaultMuted = w.muted = w.loop = true;
+      w.setAttribute('playsinline', '');
+      w.preload = 'auto';
+      w.src = u;
+    } else {
+      w = new Image();
+      w.alt = ''; w.decoding = 'async'; w.src = u;
+      w.decode().catch(() => {});
     }
+    WARM.set(u, w);
+    for (const [k, x] of WARM) {
+      if (WARM.size <= 12) break;
+      if (!x.isConnected) { WARM.delete(k); if (x.tagName === 'VIDEO') { x.removeAttribute('src'); x.load(); } }
+    }
+    return w;
+  }
+  const warmAround = (L, i) => { warm(L[i - 1]); warm(L[i + 1]); };
+  // Put a loaded element in place of a just-rendered one for the same photo or video, keeping how that one plays.
+  function adopt(f, w) {
+    if (!f || !w || f === w || f.tagName !== w.tagName || f.getAttribute('src') !== w.getAttribute('src')) return false;
+    w.removeAttribute('style');
+    if (w.tagName === 'VIDEO') { w.controls = f.controls; w.autoplay = f.autoplay; w.muted = f.muted; }
+    f.replaceWith(w);
+    if (w.tagName === 'VIDEO') { if (w.autoplay) w.play().catch(() => {}); else w.pause(); }
+    return true;
+  }
+  function adoptIn(box) {
+    const f = box && box.firstElementChild, w = f && WARM.get(f.getAttribute('src'));
+    if (w && !w.isConnected) adopt(f, w);
+  }
+
+  // A sideways swipe steps the media on a profile's cover (or the feed media showing through it) and in the
+  // full-screen viewer, with the next or previous item sliding in beside it. The feed itself steps by tapping only.
+  // Up-and-down moves are left to scrolling.
+  function swipeOn(t) {
     const v = t.closest && t.closest('.vw .md');
     if (v && VW) {
-      const n = scopeList(VW.pid, VW.sc).length;
-      return n > 1 ? {i: VW.i, n, el: () => VW && VW.el.querySelector('.md>:first-child'), step: stepViewer} : null;
+      const L = scopeList(VW.pid, VW.sc);
+      return L.length > 1 ? {L, i: VW.i, el: () => VW && VW.el.querySelector('.md>:first-child'), step: stepViewer} : null;
     }
     const c = t.closest && t.closest('.cov[data-pid]');
     if (c) {
-      const pid = c.dataset.pid, n = pubLen(pid), view = c.closest('.view'), under = cur && cur.el === view ? cur.under : null;
+      const pid = c.dataset.pid, p = S.profiles.get(pid), L = p ? pub(p) : [], view = c.closest('.view'), under = cur && cur.el === view ? cur.under : null;
       const el = c.classList.contains('see')
-        ? () => under && under.el.querySelector(`.slide[data-pid="${CSS.escape(pid)}"] .md`)
+        ? () => under && under.el.querySelector(`.slide[data-pid="${CSS.escape(pid)}"] .md>:first-child`)
         : () => view.querySelector('.cov>:first-child');
-      return n > 1 ? {i: focusOf(pid), n, el, step: d => { S.mIdx[pid] = Math.max(0, Math.min(n - 1, focusOf(pid) + d)); refresh(); }} : null;
+      return L.length > 1 ? {L, i: focusOf(pid), el, step: d => { S.mIdx[pid] = Math.max(0, Math.min(L.length - 1, focusOf(pid) + d)); refresh(); }} : null;
     }
     return null;
   }
-  let sw = null, swallow = false;
+  // The item coming in: its loaded element when that's free, or else a fresh copy.
+  function peekOf(m) {
+    let k = warm(m);
+    if (!k || k.isConnected) {
+      const d = document.createElement('div');
+      d.innerHTML = mediaHtml(m);
+      k = d.firstElementChild;
+      if (k.tagName === 'IMG') k.loading = 'eager';
+    }
+    k.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none';
+    return k;
+  }
+  const unpeek = k => { if (k) { if (k.tagName === 'VIDEO') k.pause(); k.remove(); k.removeAttribute('style'); } };
+  const slideTo = (n, x, ms) => {
+    if (!n) return;
+    n.style.willChange = 'transform';
+    n.style.transition = ms ? `transform ${ms}ms cubic-bezier(.2,.8,.2,1)` : 'none';
+    n.style.transform = x;
+  };
+  let sw = null, swallow = false, settle = null;
   app.addEventListener('pointerdown', e => {
+    if (settle) settle();
     sw = null;
     if (!e.isPrimary || e.button > 0) return;
     const o = swipeOn(e.target);
-    if (o) sw = Object.assign(o, {id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp, dx: 0, on: false, m: null, w: app.clientWidth});
+    if (o) sw = Object.assign(o, {id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp, dx: 0, on: false, m: null, k: null, kd: 0, w: app.clientWidth});
   });
   addEventListener('pointermove', e => {
     if (!sw || e.pointerId !== sw.id) return;
@@ -749,8 +809,21 @@ ${p.bio ? `<p class="bio">${esc(p.bio)}</p>` : ''}${p.interests.length ? `<div c
       sw.m = sw.el();
     }
     sw.dx = dx;
-    const edge = dx > 0 ? sw.i <= 0 : sw.i >= sw.n - 1;
-    if (sw.m) { sw.m.style.transition = 'none'; sw.m.style.transform = `translateX(${edge ? dx / 4 : dx}px)`; }
+    if (!sw.m) return;
+    const d = dx < 0 ? 1 : dx > 0 ? -1 : sw.kd || 1, j = sw.i + d, has = j >= 0 && j < sw.L.length;
+    // The next or previous item sits right beside the one going out and moves with it.
+    if (sw.kd !== d) {
+      unpeek(sw.k);
+      sw.k = null; sw.kd = d;
+      if (has && sw.m.isConnected) {
+        const k = sw.k = peekOf(sw.L[j]);
+        sw.m.after(k);
+        if (k.tagName === 'VIDEO') { k.muted = true; k.play().catch(() => {}); }
+      }
+    }
+    const x = has ? dx : dx / 4;
+    slideTo(sw.m, `translateX(${x}px)`, 0);
+    slideTo(sw.k, `translateX(calc(${d * 100}% + ${x}px))`, 0);
   });
   function lift(e) {
     const s = sw;
@@ -759,13 +832,24 @@ ${p.bio ? `<p class="bio">${esc(p.bio)}</p>` : ''}${p.interests.length ? `<div c
     if (!s.on) return;
     // A mouse drag ends with a click on whatever it started on, dispatched right after this in the same task.
     if (e.pointerType !== 'touch') { swallow = true; setTimeout(() => { swallow = false; }); }
-    const a = Math.abs(s.dx), d = s.dx < 0 ? 1 : -1;
-    const ok = e.type === 'pointerup' && (d > 0 ? s.i < s.n - 1 : s.i > 0) && (a > Math.min(90, s.w * .22) || (a > 30 && a / Math.max(1, e.timeStamp - s.t) > .45));
-    if (s.m) { s.m.style.transition = ok || calm() ? 'none' : 'transform .2s ease-out'; s.m.style.transform = ''; }
-    if (!ok) return;
-    s.step(d);
-    const m = s.el();
-    if (m && !calm()) m.animate([{transform: `translateX(${d * 30}%)`, opacity: .35}, {transform: 'none', opacity: 1}], {duration: 220, easing: 'cubic-bezier(.2,.8,.2,1)'});
+    const a = Math.abs(s.dx), d = s.kd, k = s.k;
+    const ok = e.type === 'pointerup' && !!k && -Math.sign(s.dx) === d && (a > Math.min(90, s.w * .22) || (a > 30 && a / Math.max(1, e.timeStamp - s.t) > .45));
+    const ms = calm() ? 0 : ok ? Math.round(Math.max(140, 260 * (1 - a / Math.max(1, s.w)))) : 200;
+    let tm = 0;
+    const done = () => {
+      settle = null; clearTimeout(tm);
+      if (ok) {
+        s.step(d);
+        // The item that slid in stays on screen as the one in focus.
+        const f = s.el();
+        if (f !== k && !adopt(f, k)) unpeek(k);
+      } else unpeek(k);
+      if (s.m && s.m !== k) s.m.removeAttribute('style');
+    };
+    if (ok) { slideTo(s.m, `translateX(${-d * 100}%)`, ms); slideTo(k, 'translateX(0)', ms); }
+    else { slideTo(s.m, 'translateX(0)', ms); slideTo(k, `translateX(${d * 100}%)`, ms); }
+    settle = done;
+    if (ms) tm = setTimeout(done, ms); else done();
   }
   addEventListener('pointerup', lift);
   addEventListener('pointercancel', lift);
@@ -1165,6 +1249,8 @@ ${S.uid ? '<p class="fine">You can switch sides any time.</p>' : `<p class="fine
       muteB.hidden = !(cs && cs.querySelector('.md video'));
       muteB.innerHTML = ic(S.muted ? 'mute' : 'sound', 20);
       muteB.setAttribute('aria-label', S.muted ? 'Turn sound on' : 'Turn sound off');
+      const p = curPid && S.profiles.get(curPid);
+      if (p) warmAround(pub(p), focusOf(p.id));
     };
     const io = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { curPid = prm.at = e.target.dataset.pid; play(); } }, {root: feed, threshold: .6});
     // Keep each slide on its focused item when the focus moves elsewhere (stepping the viewer from a profile).
@@ -1256,6 +1342,8 @@ ${p.bio ? `<p class="txt">${esc(p.bio)}</p>` : ''}${p.interests.length ? `<div c
 ${own ? `<p class="note">This is how collectors see your profile.${p.hidden ? ' It’s hidden from others while a report is reviewed.' : ''}</p>` : `<div class="row2">${col ? `<button class="btn go" data-act="ctoggle" data-pid="${esc(pid)}" aria-pressed="true">${ic('check', 18, 2.6)}Collected</button>` : `<button class="btn pri" data-act="ctoggle" data-pid="${esc(pid)}" aria-pressed="false">${ic('plus', 18, 2.4)}Collect</button>`}<button class="btn sec" data-act="chat" data-pid="${esc(pid)}">${mOpen ? 'Message' : `${ic('lock', 16)}Message · ${usdC(p.msgPrice)}`}</button></div>`}</div>
 <div class="ptabs" role="tablist">${['Posts', 'Premium', 'Custom'].map(t => `<button role="tab" aria-selected="${t === tab}" class="${t === tab ? 'on' : ''}" data-act="set" data-v="${t}">${t === 'Premium' && !open && p.premiumCount ? ic('lock', 14, 2.4) + ' ' : ''}${t}</button>`).join('')}</div>
 ${content}<div style="height:16px"></div></div></div>`);
+      if (!over) adoptIn(el.querySelector('.cov'));
+      warmAround(L, ci);
     };
     render(true);
     return {update: () => render(false), set: v => { tab = tabOf(v); render(true); }};

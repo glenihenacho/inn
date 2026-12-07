@@ -67,10 +67,15 @@ async function pillsOk(page) {
 }
 // Sideways swipes: a mouse drag, or real touch input through the browser's own gesture handling.
 async function drag(page, x0, y0, x1, y1) { await page.mouse.move(x0, y0); await page.mouse.down(); await page.mouse.move(x1, y1, { steps: 8 }); await page.mouse.up(); }
-async function touchSwipe(page, x0, y0, x1, y1) {
+// `mid` runs halfway through the swipe, with the finger still down.
+async function touchSwipe(page, x0, y0, x1, y1, mid) {
   const cdp = await page.context().newCDPSession(page), pt = (k) => [{ x: x0 + (x1 - x0) * k, y: y0 + (y1 - y0) * k }];
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: pt(0) });
-  for (let k = 1; k <= 10; k++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: pt(k / 10) }); await page.waitForTimeout(15); }
+  for (let k = 1; k <= 10; k++) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: pt(k / 10) });
+    await page.waitForTimeout(15);
+    if (k === 5 && mid) await mid();
+  }
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await cdp.detach();
   await page.waitForTimeout(350);
@@ -335,50 +340,68 @@ async function signup(page, role, name, email) {
       await slide.locator('.md video').waitFor({ state: 'attached' });
     });
 
-    await step('collector swipes between photos and videos too', async () => {
-      const slide = B.locator(`.slide[data-pid="${aId}"]`), on = (i) => slide.locator('.segs i').nth(i).and(slide.locator('.segs i.on')).waitFor();
-      // Starts and ends on the right-hand tap area: the drag must not also count as a tap there.
-      await drag(B, 200, 400, 380, 400);
-      await on(0);
-      await drag(B, 200, 400, 380, 400);
-      await on(0);
-      await B.waitForFunction((pid) => !document.querySelector(`.slide[data-pid="${pid}"] .md`).style.transform, aId);
-      await drag(B, 350, 400, 100, 400);
-      await on(1);
-      await slide.locator('.md video').waitFor({ state: 'attached' });
-      // A real touchscreen: sideways swipes step the media, an upward swipe still scrolls to the next person.
+    await step('the feed steps by tap only; a swiped cover slides in the next item, already loaded', async () => {
+      // A real touchscreen, through the browser's own gesture handling.
       const ctxT = await browser.newContext({ ...phone, hasTouch: true, isMobile: true, storageState: await ctxB.storageState() });
       const T = await ctxT.newPage();
       watch(T, 'T');
+      const vids = [];
+      T.on('requestfinished', async (r) => { const res = await r.response().catch(() => null); if (res && /^video\//.test(res.headers()['content-type'] || '')) vids.push(r.url()); });
       await T.goto(BASE);
       const ts = T.locator(`.slide[data-pid="${aId}"]`), ton = (i) => ts.locator('.segs i').nth(i).and(ts.locator('.segs i.on')).waitFor();
       await ts.waitFor();
       await T.locator('.feed').evaluate((f, pid) => { f.scrollTop = f.querySelector(`.slide[data-pid="${pid}"]`).offsetTop; }, aId);
       await ton(0);
-      await touchSwipe(T, 320, 400, 80, 405);
-      await ton(1);
-      await touchSwipe(T, 320, 400, 80, 395);
-      await ton(2);
-      await touchSwipe(T, 320, 400, 80, 400);
-      await ton(2);
+      // Sideways swipes on the feed do nothing: the media neither moves with the finger nor steps.
+      let moved = false;
+      await touchSwipe(T, 320, 400, 80, 405, async () => { moved = await ts.locator('.md > *').evaluate((m) => !!m.style.transform || m.parentNode.children.length > 1); });
       await touchSwipe(T, 70, 400, 330, 400);
+      if (moved) throw new Error('the feed media moved with a sideways swipe');
+      if ((await ts.getAttribute('data-i')) !== '0') throw new Error('a sideways swipe stepped the feed');
+      // While the photo shows, the next item (the video) loads ahead, so tapping shows it at once, already playable.
+      for (let n = 0; !vids.length; n++) { if (n > 100) throw new Error('the next video was not loaded ahead'); await T.waitForTimeout(100); }
+      await T.waitForTimeout(400);
+      const rs = await T.evaluate((pid) => { const s = document.querySelector(`.slide[data-pid="${pid}"]`); s.querySelector('.tz.r').click(); const v = s.querySelector('.md video'); return v ? v.readyState : -1; }, aId);
+      if (rs < 2) throw new Error('tapping showed a video that was not loaded yet, readyState ' + rs);
       await ton(1);
+      // An upward swipe still scrolls to the next person.
       const top = await T.locator('.feed').evaluate((f) => f.scrollTop);
       await touchSwipe(T, 200, 600, 205, 200);
       await T.waitForFunction((t) => document.querySelector('.feed').scrollTop > t + 300, top);
-      await ton(1);
-      await T.touchscreen.tap(300, 400);
       await T.locator('.feed').evaluate((f, pid) => { f.scrollTop = f.querySelector(`.slide[data-pid="${pid}"]`).offsetTop; }, aId);
       await ton(1);
-      // A profile opened on its own (not over the feed) swipes through its cover the same way.
+      // A profile opened on its own (not over the feed): swiping its cover brings the next or previous item in right
+      // beside the one going out, already loaded, and that same element stays on as the one in focus.
       await T.locator('.ftabs [data-v="collected"]').click();
       await T.locator('.pc', { hasText: aName }).click();
       const cov = T.locator('.cov:not(.see)'), con = (i) => cov.locator('.segs i').nth(i).and(cov.locator('.segs i.on')).waitFor();
       await con(1);
-      await touchSwipe(T, 320, 150, 80, 150);
-      await con(2);
-      await touchSwipe(T, 70, 150, 330, 150);
-      await con(1);
+      let mark = 0, seen = null;
+      const peek = async () => {
+        seen = await T.evaluate((n) => {
+          const c = document.querySelector('.cov:not(.see)'), [m, k] = c.querySelectorAll(':scope > :is(img, video, svg, .ph)');
+          if (!m || !k) return { none: true };
+          k.__mark = n;
+          const r = c.getBoundingClientRect(), a = m.getBoundingClientRect(), b = k.getBoundingClientRect();
+          return { tag: k.tagName.toLowerCase(), loaded: k.tagName === 'IMG' ? k.complete && k.naturalWidth > 0 : k.tagName === 'VIDEO' ? k.readyState >= 2 : true,
+            beside: Math.abs((a.left < b.left ? b.left - a.right : a.left - b.right)) < 1.5, both: a.left < r.right && a.right > r.left && b.left < r.right && b.right > r.left };
+        }, ++mark);
+      };
+      const kept = async (i) => {
+        await con(i);
+        const r = await cov.evaluate((c, n) => { const ms = c.querySelectorAll(':scope > :is(img, video, svg, .ph)'); return { n: ms.length, same: ms[0] && ms[0].__mark === n, style: ms[0] && ms[0].style.cssText }; }, mark);
+        if (r.n !== 1 || !r.same || r.style) throw new Error('the item that slid in was not kept on screen: ' + JSON.stringify(r));
+      };
+      for (const [x0, x1, want, tag] of [[320, 80, 2, 'svg'], [70, 330, 1, 'video'], [70, 330, 0, 'img']]) {
+        await touchSwipe(T, x0, 150, x1, 150, peek);
+        if (!seen || seen.none || seen.tag !== tag || !seen.loaded || !seen.beside || !seen.both) throw new Error(`mid-swipe to ${want}: ` + JSON.stringify(seen));
+        await kept(want);
+      }
+      // Past the first item there's nothing to bring in: the cover stretches a little and springs back.
+      await touchSwipe(T, 70, 150, 330, 150, peek);
+      if (!seen.none) throw new Error('something slid in before the first item: ' + JSON.stringify(seen));
+      await con(0);
+      await T.waitForFunction(() => { const ms = document.querySelectorAll('.cov:not(.see) > :is(img, video, svg, .ph)'); return ms.length === 1 && !ms[0].style.transform; });
       if (await T.locator('.vw').count()) throw new Error('swiping the cover opened the viewer');
       await ctxT.close();
     });
@@ -420,6 +443,7 @@ async function signup(page, role, name, email) {
       await B.locator('.vw .bar', { hasText: '2 of 3' }).waitFor();
       await drag(B, 330, 400, 60, 400);
       await B.locator('.vw .bar', { hasText: '3 of 3' }).waitFor();
+      if ((await B.locator('.vw .md > :is(img, video, svg, .ph)').count()) !== 1) throw new Error('the viewer kept more than one item');
       await B.locator('.vw [data-act="vclose"]').click();
       const slide = B.locator(`.slide[data-pid="${aId}"]`);
       await B.locator(`.slide[data-pid="${aId}"][data-i="2"]`).waitFor();
@@ -432,6 +456,8 @@ async function signup(page, role, name, email) {
       await B.locator(`.slide[data-pid="${aId}"][data-i="2"]`).waitFor();
       await B.locator('.view.over .cov .covb[data-i="2"]').waitFor();
       if (await B.locator('.vw').count()) throw new Error('swiping the cover opened the viewer');
+      const left = await slide.locator('.md').evaluate((m) => [...m.children].map((c) => c.tagName.toLowerCase() + (c.style.length ? ' ' + c.style.cssText : '')));
+      if (left.length !== 1 || left[0].includes(' ')) throw new Error('the feed media kept more than one item, or a moved one: ' + JSON.stringify(left));
       await B.locator('[data-act="back"]').first().click();
       await B.locator('.view.over').waitFor({ state: 'detached' });
       await B.locator('.topb').waitFor();

@@ -564,7 +564,7 @@ export function start(root) {
       : `<button class="mid${on === 'map' ? ' on' : ''}" data-act="tab" data-v="map" aria-label="Map"${on === 'map' ? ' aria-current="page"' : ''}>${ic('pin', 22, 2.2)}</button>`;
     return `<nav class="tabs" aria-label="Main">${t('home', 'Home', 'home')}${t('alerts', 'Alerts', 'bell', a)}${mid}${t('inbox', 'Inbox', 'chat', m)}${t('me', 'Me', 'user')}</nav>`;
   }
-  const ftabs = on => [['collected', 'Collected'], ['explore', 'Explore'], ['available', 'Available']].map(([k, l]) => `<button role="tab" aria-selected="${k === on}" class="${k === on ? 'on' : ''}" data-act="ftab" data-v="${k}">${l}</button>`).join('');
+  const ftabs = on => [['collected', 'Favorites'], ['explore', 'Explore'], ['available', 'Available']].map(([k, l]) => `<button role="tab" aria-selected="${k === on}" class="${k === on ? 'on' : ''}" data-act="ftab" data-v="${k}">${l}</button>`).join('');
   // Repaint a view, keeping where it was scrolled to, including how far each row of filter pills was scrolled sideways.
   function paint(el, html) {
     const s = el.querySelector('.scr'), t = s ? s.scrollTop : 0, onOf = x => { const o = x.querySelector('.sc.on'); return o ? o.dataset.v : ''; };

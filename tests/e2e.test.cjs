@@ -686,8 +686,10 @@ async function signup(page, role, name, email) {
     });
 
     await step('collection tab lists collected people', async () => {
+      same(await B.locator('.ftabs').first().innerText(), 'Favorites Explore Available');
       await B.locator('.ftabs [data-v="collected"]').click();
       await B.locator('.pc', { hasText: aName }).waitFor();
+      same(await B.locator('.ftabs [aria-selected="true"]').innerText(), 'Favorites');
     });
 
     await step('sign out and back in keeps data', async () => {

@@ -35,6 +35,7 @@ async function step(name, fn) {
     throw e;
   }
 }
+const same = (got, want) => { got = String(got).replace(/\s+/g, ' ').trim(); if (got !== want) throw new Error(`expected "${want}", got "${got}"`); };
 const toast = (page, re) => page.locator('.toast').filter({ hasText: re }).waitFor({ timeout: 10000 });
 async function tab(page, v) {
   // Full-screen views (profile, chat, wallet...) have no tab bar; go back until one shows.
@@ -115,7 +116,10 @@ async function signup(page, role, name, email) {
   try {
     await step('welcome screen renders', async () => {
       await A.goto(BASE);
-      await A.locator('h1.brand', { hasText: 'Collect' }).waitFor();
+      await A.locator('h1.brand', { hasText: 'Welcome' }).waitFor();
+      same((await A.locator('.wp .lede').textContent()), 'Full-screen profiles, one person at a time. Choose who you want to meet.');
+      same((await A.locator('button.choice.a .ct').innerText()), 'Collector Browse people and unlock what you love.');
+      same((await A.locator('button.choice.b .ct').innerText()), 'Collectee Post media, earn, and have fun.');
       await A.locator('.legal a[href="/terms"]').waitFor();
       await shot(A, '01-welcome');
     });

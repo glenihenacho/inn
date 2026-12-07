@@ -292,7 +292,7 @@ p{margin:0}
 .choice.b{background:var(--s2);color:var(--ink);box-shadow:inset 0 0 0 1.5px #3c3c45}
 .choice .ct{flex:1;display:flex;flex-direction:column;gap:2px}
 .choice b{font-size:17px}
-.choice small{font-size:13px;opacity:.78}
+.choice small{font-size:13px;opacity:.78;text-wrap:balance}
 .msg{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:32px;text-align:center}
 .msg p{color:var(--mut);max-width:32ch}
 .msg h2{font-size:22px}

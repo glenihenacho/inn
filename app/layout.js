@@ -2,7 +2,7 @@ import './globals.css';
 
 export const metadata = {
   title: 'Collect',
-  description: 'Full-screen profiles, one person at a time. Collect the people you want to meet, free.',
+  description: 'Full-screen profiles, one person at a time. Choose who you want to meet.',
   applicationName: 'Collect',
   robots: { index: true, follow: true },
   appleWebApp: { capable: true, title: 'Collect', statusBarStyle: 'black-translucent' },

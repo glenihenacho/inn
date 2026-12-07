@@ -402,3 +402,7 @@ p{margin:0}
 .sup .rk{flex:none;width:16px;text-align:center;font-size:14px;font-weight:700;color:var(--mut)}
 .sup .bar{display:block;height:4px;border-radius:2px;background:#26262d;margin-top:7px;overflow:hidden}
 .sup .bar i{display:block;height:100%;border-radius:2px;background:var(--go)}
+/* Background media steps with a sideways swipe as well as a tap: the page keeps vertical scrolling and pinch zoom,
+   and leaves sideways moves to the app. */
+.slide,.cov,.vw .md{touch-action:pan-y pinch-zoom;-webkit-user-select:none;user-select:none}
+.vw .md{overflow:hidden}

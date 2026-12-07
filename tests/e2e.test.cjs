@@ -65,6 +65,16 @@ async function pillsOk(page) {
   }
   return rows;
 }
+// Sideways swipes: a mouse drag, or real touch input through the browser's own gesture handling.
+async function drag(page, x0, y0, x1, y1) { await page.mouse.move(x0, y0); await page.mouse.down(); await page.mouse.move(x1, y1, { steps: 8 }); await page.mouse.up(); }
+async function touchSwipe(page, x0, y0, x1, y1) {
+  const cdp = await page.context().newCDPSession(page), pt = (k) => [{ x: x0 + (x1 - x0) * k, y: y0 + (y1 - y0) * k }];
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: pt(0) });
+  for (let k = 1; k <= 10; k++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: pt(k / 10) }); await page.waitForTimeout(15); }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await cdp.detach();
+  await page.waitForTimeout(350);
+}
 const shot = (page, name) => page.screenshot({ path: path.join(SHOTS, name + '.png') });
 
 async function lastCode(email) {
@@ -325,6 +335,54 @@ async function signup(page, role, name, email) {
       await slide.locator('.md video').waitFor({ state: 'attached' });
     });
 
+    await step('collector swipes between photos and videos too', async () => {
+      const slide = B.locator(`.slide[data-pid="${aId}"]`), on = (i) => slide.locator('.segs i').nth(i).and(slide.locator('.segs i.on')).waitFor();
+      // Starts and ends on the right-hand tap area: the drag must not also count as a tap there.
+      await drag(B, 200, 400, 380, 400);
+      await on(0);
+      await drag(B, 200, 400, 380, 400);
+      await on(0);
+      await B.waitForFunction((pid) => !document.querySelector(`.slide[data-pid="${pid}"] .md`).style.transform, aId);
+      await drag(B, 350, 400, 100, 400);
+      await on(1);
+      await slide.locator('.md video').waitFor({ state: 'attached' });
+      // A real touchscreen: sideways swipes step the media, an upward swipe still scrolls to the next person.
+      const ctxT = await browser.newContext({ ...phone, hasTouch: true, isMobile: true, storageState: await ctxB.storageState() });
+      const T = await ctxT.newPage();
+      watch(T, 'T');
+      await T.goto(BASE);
+      const ts = T.locator(`.slide[data-pid="${aId}"]`), ton = (i) => ts.locator('.segs i').nth(i).and(ts.locator('.segs i.on')).waitFor();
+      await ts.waitFor();
+      await T.locator('.feed').evaluate((f, pid) => { f.scrollTop = f.querySelector(`.slide[data-pid="${pid}"]`).offsetTop; }, aId);
+      await ton(0);
+      await touchSwipe(T, 320, 400, 80, 405);
+      await ton(1);
+      await touchSwipe(T, 320, 400, 80, 395);
+      await ton(2);
+      await touchSwipe(T, 320, 400, 80, 400);
+      await ton(2);
+      await touchSwipe(T, 70, 400, 330, 400);
+      await ton(1);
+      const top = await T.locator('.feed').evaluate((f) => f.scrollTop);
+      await touchSwipe(T, 200, 600, 205, 200);
+      await T.waitForFunction((t) => document.querySelector('.feed').scrollTop > t + 300, top);
+      await ton(1);
+      await T.touchscreen.tap(300, 400);
+      await T.locator('.feed').evaluate((f, pid) => { f.scrollTop = f.querySelector(`.slide[data-pid="${pid}"]`).offsetTop; }, aId);
+      await ton(1);
+      // A profile opened on its own (not over the feed) swipes through its cover the same way.
+      await T.locator('.ftabs [data-v="collected"]').click();
+      await T.locator('.pc', { hasText: aName }).click();
+      const cov = T.locator('.cov:not(.see)'), con = (i) => cov.locator('.segs i').nth(i).and(cov.locator('.segs i.on')).waitFor();
+      await con(1);
+      await touchSwipe(T, 320, 150, 80, 150);
+      await con(2);
+      await touchSwipe(T, 70, 150, 330, 150);
+      await con(1);
+      if (await T.locator('.vw').count()) throw new Error('swiping the cover opened the viewer');
+      await ctxT.close();
+    });
+
     await step('collector opens profile over the media, which stays put; premium is locked', async () => {
       const slide = B.locator(`.slide[data-pid="${aId}"]`), before = await slide.locator('.md').boundingBox();
       await slide.locator('.lnk').click();
@@ -358,10 +416,22 @@ async function signup(page, role, name, email) {
       await B.locator('.vw .bar', { hasText: '2 of 3' }).waitFor();
       await B.locator('.vw .tz.r').click();
       await B.locator('.vw .bar', { hasText: '3 of 3' }).waitFor();
+      await drag(B, 60, 400, 330, 400);
+      await B.locator('.vw .bar', { hasText: '2 of 3' }).waitFor();
+      await drag(B, 330, 400, 60, 400);
+      await B.locator('.vw .bar', { hasText: '3 of 3' }).waitFor();
       await B.locator('.vw [data-act="vclose"]').click();
       const slide = B.locator(`.slide[data-pid="${aId}"]`);
       await B.locator(`.slide[data-pid="${aId}"][data-i="2"]`).waitFor();
       await B.locator('.view.over .cov .covb[data-i="2"]').waitFor();
+      // Swiping the see-through cover steps the feed's media behind it, without opening the viewer.
+      await drag(B, 60, 150, 330, 150);
+      await B.locator(`.slide[data-pid="${aId}"][data-i="1"]`).waitFor();
+      await B.locator('.view.over .cov .covb[data-i="1"]').waitFor();
+      await drag(B, 330, 150, 60, 150);
+      await B.locator(`.slide[data-pid="${aId}"][data-i="2"]`).waitFor();
+      await B.locator('.view.over .cov .covb[data-i="2"]').waitFor();
+      if (await B.locator('.vw').count()) throw new Error('swiping the cover opened the viewer');
       await B.locator('[data-act="back"]').first().click();
       await B.locator('.view.over').waitFor({ state: 'detached' });
       await B.locator('.topb').waitFor();

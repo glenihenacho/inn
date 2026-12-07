@@ -708,6 +708,71 @@ ${p.bio ? `<p class="bio">${esc(p.bio)}</p>` : ''}${p.interests.length ? `<div c
     s.querySelectorAll('.segs i').forEach((x, j) => x.classList.toggle('on', j === i));
   }
 
+  // A sideways swipe steps background media too, as tapping its sides does: on a feed slide, on a profile's cover
+  // (or the feed media showing through it) and in the full-screen viewer. Up-and-down moves are left to scrolling.
+  const pubLen = pid => { const p = S.profiles.get(pid); return p ? pub(p).length : 0; };
+  function swipeOn(t) {
+    const s = t.closest && t.closest('.feed .slide');
+    if (s) {
+      const pid = s.dataset.pid, n = pubLen(pid);
+      return n > 1 ? {i: focusOf(pid), n, el: () => s.querySelector('.md'), step: d => stepMedia(s, pid, d)} : null;
+    }
+    const v = t.closest && t.closest('.vw .md');
+    if (v && VW) {
+      const n = scopeList(VW.pid, VW.sc).length;
+      return n > 1 ? {i: VW.i, n, el: () => VW && VW.el.querySelector('.md>:first-child'), step: stepViewer} : null;
+    }
+    const c = t.closest && t.closest('.cov[data-pid]');
+    if (c) {
+      const pid = c.dataset.pid, n = pubLen(pid), view = c.closest('.view'), under = cur && cur.el === view ? cur.under : null;
+      const el = c.classList.contains('see')
+        ? () => under && under.el.querySelector(`.slide[data-pid="${CSS.escape(pid)}"] .md`)
+        : () => view.querySelector('.cov>:first-child');
+      return n > 1 ? {i: focusOf(pid), n, el, step: d => { S.mIdx[pid] = Math.max(0, Math.min(n - 1, focusOf(pid) + d)); refresh(); }} : null;
+    }
+    return null;
+  }
+  let sw = null, swallow = false;
+  app.addEventListener('pointerdown', e => {
+    sw = null;
+    if (!e.isPrimary || e.button > 0) return;
+    const o = swipeOn(e.target);
+    if (o) sw = Object.assign(o, {id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp, dx: 0, on: false, m: null, w: app.clientWidth});
+  });
+  addEventListener('pointermove', e => {
+    if (!sw || e.pointerId !== sw.id) return;
+    const dx = e.clientX - sw.x, dy = e.clientY - sw.y;
+    if (!sw.on) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      if (Math.abs(dy) > Math.abs(dx)) { sw = null; return; }
+      sw.on = true;
+      sw.m = sw.el();
+    }
+    sw.dx = dx;
+    const edge = dx > 0 ? sw.i <= 0 : sw.i >= sw.n - 1;
+    if (sw.m) { sw.m.style.transition = 'none'; sw.m.style.transform = `translateX(${edge ? dx / 4 : dx}px)`; }
+  });
+  function lift(e) {
+    const s = sw;
+    if (!s || e.pointerId !== s.id) return;
+    sw = null;
+    if (!s.on) return;
+    // A mouse drag ends with a click on whatever it started on, dispatched right after this in the same task.
+    if (e.pointerType !== 'touch') { swallow = true; setTimeout(() => { swallow = false; }); }
+    const a = Math.abs(s.dx), d = s.dx < 0 ? 1 : -1;
+    const ok = e.type === 'pointerup' && (d > 0 ? s.i < s.n - 1 : s.i > 0) && (a > Math.min(90, s.w * .22) || (a > 30 && a / Math.max(1, e.timeStamp - s.t) > .45));
+    if (s.m) { s.m.style.transition = ok || calm() ? 'none' : 'transform .2s ease-out'; s.m.style.transform = ''; }
+    if (!ok) return;
+    s.step(d);
+    const m = s.el();
+    if (m && !calm()) m.animate([{transform: `translateX(${d * 30}%)`, opacity: .35}, {transform: 'none', opacity: 1}], {duration: 220, easing: 'cubic-bezier(.2,.8,.2,1)'});
+  }
+  addEventListener('pointerup', lift);
+  addEventListener('pointercancel', lift);
+  // ...and that click shouldn't also step or open anything.
+  document.addEventListener('click', e => { if (swallow) { swallow = false; e.preventDefault(); e.stopPropagation(); } }, true);
+  app.addEventListener('dragstart', e => { if (swipeOn(e.target)) e.preventDefault(); });
+
   // Top-ups that cover a payment of `sats`: the exact shortfall (rounded up to 1,000 sats) and dollar amounts above it.
   function topupBtns(sats) {
     const room = WALLET_CAP - S.wallet.balance, short = sats - S.wallet.balance, exact = Math.min(room, Math.ceil(short / 1000) * 1000);
@@ -1183,7 +1248,7 @@ ${S.uid ? '<p class="fine">You can switch sides any time.</p>' : `<p class="fine
         content = (p.customOn ? `<div class="pw"><div class="pwh">${ic('spark', 20)}<b>Request a custom</b></div><p class="mut">A photo or video ${esc(p.name)} makes just for you. Only you can see it.</p><div class="price"><span class="big">${usdC(p.customPrice)}</span><span class="mut">per request, paid in bitcoin</span></div><button class="btn pri wide" data-act="custom" data-pid="${esc(pid)}">Request custom</button></div>` : `<p class="mut pad">${esc(p.name)} isn’t taking custom requests right now.</p>`)
           + (reqs.length ? `<div class="sec-t">Your requests</div>${reqs.map(x => reqCard(p, x)).join('')}` : '');
       }
-      paint(el, `<div class="scr"><div class="cov${over ? ' see' : ''}">${over ? '' : mediaHtml(L[ci], {play: true})}${!over && L.length > 1 ? `<div class="segs">${L.map((_, j) => `<i class="${j === ci ? 'on' : ''}"></i>`).join('')}</div>` : ''}${L.length ? `<button class="covb" data-act="view" data-pid="${esc(pid)}" data-sc="public" data-i="${ci}" aria-label="Open ${esc(p.name)}’s photos and videos, ${ci + 1} of ${L.length}"></button>` : ''}<button class="ib fl" style="left:10px" data-act="back" aria-label="Back">${ic('back')}</button>${p.sample ? '<span class="tag" style="top:calc(22px + var(--sat));left:64px">Sample profile</span>' : ''}${own ? '' : `<button class="ib fl" style="right:10px" data-act="person" data-uid="${esc(pid)}" aria-label="More options">${ic('more')}</button>`}</div><div class="psh">
+      paint(el, `<div class="scr"><div class="cov${over ? ' see' : ''}" data-pid="${esc(pid)}">${over ? '' : mediaHtml(L[ci], {play: true})}${!over && L.length > 1 ? `<div class="segs">${L.map((_, j) => `<i class="${j === ci ? 'on' : ''}"></i>`).join('')}</div>` : ''}${L.length ? `<button class="covb" data-act="view" data-pid="${esc(pid)}" data-sc="public" data-i="${ci}" aria-label="Open ${esc(p.name)}’s photos and videos, ${ci + 1} of ${L.length}"></button>` : ''}<button class="ib fl" style="left:10px" data-act="back" aria-label="Back">${ic('back')}</button>${p.sample ? '<span class="tag" style="top:calc(22px + var(--sat));left:64px">Sample profile</span>' : ''}${own ? '' : `<button class="ib fl" style="right:10px" data-act="person" data-uid="${esc(pid)}" aria-label="More options">${ic('more')}</button>`}</div><div class="psh">
 <div class="pb"><div class="pav">${thumbOf(p.id)}</div>
 <div><h1 class="pn">${esc(p.name)}, ${p.age}</h1><div class="meta mut" style="margin-top:6px">${ic('pin', 15)}<span>${esc(p.city)}</span>${avNow(p) ? AVAIL : ''}</div>${avNow(p) && p.places.length ? `<p class="sm mut" style="margin-top:6px">Available in ${esc(listJoin([p.city, ...p.places.map(l => l.name)]))}</p>` : ''}</div>
 <div class="kv"><div><b>${p.postCount + p.premiumCount}</b><span>Posts</span></div></div>

@@ -22,6 +22,10 @@ Full-screen profiles, one person at a time. Collectors browse, collect (free), s
 
 Optional env var `BLOB_ACCESS=public` if you use a public Blob store instead.
 
+## Deploying
+
+The Vercel project is connected to this repository. Every push to `main` builds and goes live in production; if a build fails, the previous deployment stays live.
+
 ## Layout
 
 - `src/client/app.js` – the whole single-page UI (vanilla JS)

@@ -60,7 +60,7 @@ export function start(root) {
   const P = {
     back: '<path d="M15 5l-7 7 7 7"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>', search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
     filter: '<path d="M4 7h16M7 12h10M10 17h4"/>', home: '<path d="M3 11l9-7 9 7v9h-6v-6H9v6H3z"/>', bell: '<path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>',
-    pin: '<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>', chat: '<path d="M4 5h16v11H9l-5 4z"/>',
+    pin: '<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>', tack: '<path d="M8.5 3h7M9.5 3v6.2L6.5 13v1h11v-1l-3-3.8V3M12 14v7"/>', chat: '<path d="M4 5h16v11H9l-5 4z"/>',
     user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.5 4.5-6 8-6s7 1.5 8 6"/>', wallet: '<path d="M4 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a1 1 0 0 1-1-1z"/><path d="M4 7l11-3v3"/><path d="M16 13.5h4"/>',
     check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>', lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>', plus: '<path d="M12 5v14M5 12h14"/>',
     send: '<path d="M12 19V5M6 11l6-6 6 6"/>', mute: '<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9l4 6M21 9l-4 6"/>', sound: '<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 8.5a5 5 0 0 1 0 7"/>',
@@ -341,7 +341,7 @@ export function start(root) {
     if (has) S.myCollects.delete(pid); else S.myCollects.set(pid, now());
     changed();
     const r = await mutate('collect', {pid, on: !has});
-    if (r) toast(has ? `Removed ${nameOf(pid)} from your collection` : `Collected ${nameOf(pid)}`);
+    if (r) toast(has ? `Unpinned ${nameOf(pid)}` : `Pinned ${nameOf(pid)}`);
   }
   async function sendMsg(oid, text) {
     text = String(text).trim().slice(0, 500);
@@ -566,7 +566,7 @@ export function start(root) {
       : `<button class="mid${on === 'map' ? ' on' : ''}" data-act="tab" data-v="map" aria-label="Map"${on === 'map' ? ' aria-current="page"' : ''}>${ic('pin', 22, 2.2)}</button>`;
     return `<nav class="tabs" aria-label="Main">${t('home', 'Home', 'home')}${t('alerts', 'Alerts', 'bell', a)}${mid}${t('inbox', 'Inbox', 'chat', m)}${t('me', 'Me', 'user')}</nav>`;
   }
-  const ftabs = on => [['collected', 'Favorites'], ['explore', 'Explore'], ['available', 'Available']].map(([k, l]) => `<button role="tab" aria-selected="${k === on}" class="${k === on ? 'on' : ''}" data-act="ftab" data-v="${k}">${l}</button>`).join('');
+  const ftabs = on => [['collected', 'Pinned'], ['explore', 'Explore'], ['available', 'Available']].map(([k, l]) => `<button role="tab" aria-selected="${k === on}" class="${k === on ? 'on' : ''}" data-act="ftab" data-v="${k}">${l}</button>`).join('');
   // Repaint a view, keeping where it was scrolled to, including how far each row of filter pills was scrolled sideways.
   function paint(el, html) {
     const s = el.querySelector('.scr'), t = s ? s.scrollTop : 0, onOf = x => { const o = x.querySelector('.sc.on'); return o ? o.dataset.v : ''; };
@@ -683,8 +683,8 @@ ${p.bio ? `<p class="bio">${esc(p.bio)}</p>` : ''}${p.interests.length ? `<div c
 <div class="irow"><button class="lnk" data-act="profile" data-pid="${esc(p.id)}">View full profile</button>${n ? `<button class="pm" data-act="profile" data-pid="${esc(p.id)}" data-tab="Premium">${ic('lock', 15, 2.2)}${n} premium</button>` : ''}</div></div></section>`;
   }
   const collectPill = p => isCol(p.id)
-    ? `<button class="pill on" data-act="profile" data-pid="${esc(p.id)}">${ic('check', 16, 2.6)}Collected</button>`
-    : `<button class="pill" data-act="collect" data-pid="${esc(p.id)}">${ic('plus', 16, 2.6)}Collect</button>`;
+    ? `<button class="pill on" data-act="profile" data-pid="${esc(p.id)}">${ic('tack', 16, 2.4)}Pinned</button>`
+    : `<button class="pill" data-act="collect" data-pid="${esc(p.id)}">${ic('tack', 16, 2.4)}Pin</button>`;
   function emptyFeed(tab) {
     if (filtering()) return '<div class="empty"><h2>No one matches these filters</h2><button class="btn pri" data-act="fclear">Clear filters</button></div>';
     if (tab === 'available') return '<div class="empty"><h2>Nobody’s available right now</h2><p>People show up here when they switch on Available.</p><button class="btn pri" data-act="ftab" data-v="explore">Browse Explore</button></div>';
@@ -1139,7 +1139,7 @@ ${tags.length ? `<span class="lab">Interest</span><div class="wrap">${tags.map(x
     }, true);
   }
   function openDelete() {
-    openSheet(() => `<div class="grab"></div><h3>Delete your account?</h3><p class="mut">This permanently removes your profile, photos, videos, messages and collection. It can’t be undone.</p><form id="df" class="col" novalidate><label class="fld" for="dconf">Type DELETE to confirm<input id="dconf" autocomplete="off" autocapitalize="characters" spellcheck="false"></label><p class="err" id="derr2" role="alert"></p><button class="btn wide" style="background:var(--hi);color:#fff" type="submit" id="dgo">Delete account</button></form><button class="btn gh wide" data-act="close">Cancel</button>`, false, el => {
+    openSheet(() => `<div class="grab"></div><h3>Delete your account?</h3><p class="mut">This permanently removes your profile, photos, videos, messages and pins. It can’t be undone.</p><form id="df" class="col" novalidate><label class="fld" for="dconf">Type DELETE to confirm<input id="dconf" autocomplete="off" autocapitalize="characters" spellcheck="false"></label><p class="err" id="derr2" role="alert"></p><button class="btn wide" style="background:var(--hi);color:#fff" type="submit" id="dgo">Delete account</button></form><button class="btn gh wide" data-act="close">Cancel</button>`, false, el => {
       el.querySelector('#df').addEventListener('submit', async e => {
         e.preventDefault();
         const btn = el.querySelector('#dgo'), v = el.querySelector('#dconf').value.trim();
@@ -1175,7 +1175,7 @@ ${S.uid ? '<p class="fine">You can switch sides any time.</p>' : `<p class="fine
         ? `<p class="sm mut">Enter your email and we’ll send you a 6-digit code. No password needed.</p><label class="fld" for="a-email">Email<input id="a-email" type="email" autocomplete="email" inputmode="email" autocapitalize="off" spellcheck="false" maxlength="254" value="${esc(st.email)}"></label>`
         : st.step === 'code'
           ? `<p class="sm mut">We sent a code to <b style="color:var(--ink)">${esc(st.email)}</b>. It expires in 10 minutes.</p><label class="fld" for="a-code">6-digit code<input id="a-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]*" placeholder="123456" value="${esc(st.code)}"></label><div class="wrap"><button type="button" class="lk2" data-s="resend">Send a new code</button><button type="button" class="lk2" data-s="change">Use a different email</button></div>`
-          : `<p class="sm mut">${prm.role === 'collected' ? 'Last step. Next, you’ll set up your profile.' : 'Last step. Collecting people is always free.'}</p><label class="fld" for="a-name">Your name<input id="a-name" maxlength="40" autocomplete="name"></label><label class="chk" for="a-adult"><input type="checkbox" id="a-adult"><span>${LEGAL}</span></label>`;
+          : `<p class="sm mut">${prm.role === 'collected' ? 'Last step. Next, you’ll set up your profile.' : 'Last step. Pinning people is always free.'}</p><label class="fld" for="a-name">Your name<input id="a-name" maxlength="40" autocomplete="name"></label><label class="chk" for="a-adult"><input type="checkbox" id="a-adult"><span>${LEGAL}</span></label>`;
       const label = st.step === 'email' ? 'Send code' : st.step === 'code' ? 'Continue' : 'Create account';
       el.innerHTML = `<div class="hd bk"><button class="ib" data-act="back" aria-label="Back">${ic('back')}</button><h1>${title}</h1></div>
 <form class="scr form" id="af" novalidate><section>${body}</section><p class="err" id="aerr" role="alert"></p></form>
@@ -1296,7 +1296,7 @@ ${S.uid ? '<p class="fine">You can switch sides any time.</p>' : `<p class="fine
       for (const x of items) at[x.pid] = x.at;
       const list = items.map(x => S.profiles.get(x.pid)).filter(Boolean).sort((a, b) => sort === 'az' ? a.name.localeCompare(b.name) : at[b.id] - at[a.id]);
       paint(el, `<div class="ctb"><span style="width:44px"></span><div class="ftabs" role="tablist" aria-label="Feed">${ftabs('collected')}</div><button class="ib" data-act="search" aria-label="Search">${ic('search')}</button></div>
-<div class="scr">${list.length ? `<div class="hd2"><span class="sm mut">${list.length} collected</span><button class="sc" data-act="set" data-v="sort">${sort === 'az' ? 'A to Z' : 'Recently collected'}</button></div><div class="g2">${list.map(p => `<button class="pc" data-act="profile" data-pid="${esc(p.id)}"><span class="im">${mediaHtml(pub(p)[0])}${avNow(p) ? '<span class="badge"><i></i>Available</span>' : ''}</span><b>${esc(p.name)}, ${p.age}</b><span class="sm mut">${esc(where(p))}${subActive(subOf('premium', p.id)) ? ', subscribed' : ''}</span></button>`).join('')}</div>` : '<div class="msg" style="min-height:80%"><h2>Your collection is empty</h2><p>Collecting is free. People you collect land here, and you get an alert when they’re available.</p><button class="btn pri" data-act="ftab" data-v="explore">Browse Explore</button></div>'}</div>${navHtml('home')}`);
+<div class="scr">${list.length ? `<div class="hd2"><span class="sm mut">${list.length} pinned</span><button class="sc" data-act="set" data-v="sort">${sort === 'az' ? 'A to Z' : 'Recently pinned'}</button></div><div class="g2">${list.map(p => `<button class="pc" data-act="profile" data-pid="${esc(p.id)}"><span class="im">${mediaHtml(pub(p)[0])}${avNow(p) ? '<span class="badge"><i></i>Available</span>' : ''}</span><b>${esc(p.name)}, ${p.age}</b><span class="sm mut">${esc(where(p))}${subActive(subOf('premium', p.id)) ? ', subscribed' : ''}</span></button>`).join('')}</div>` : '<div class="msg" style="min-height:80%"><h2>No one pinned yet</h2><p>Pinning is free. People you pin land here, and you get an alert when they’re available.</p><button class="btn pri" data-act="ftab" data-v="explore">Browse Explore</button></div>'}</div>${navHtml('home')}`);
     };
     render();
     return {update: render, nav: 'home', set: () => { sort = sort === 'az' ? 'recent' : 'az'; render(); }};
@@ -1338,7 +1338,7 @@ ${S.uid ? '<p class="fine">You can switch sides any time.</p>' : `<p class="fine
 <div><h1 class="pn">${esc(p.name)}, ${p.age}</h1><div class="meta mut" style="margin-top:6px">${ic('pin', 15)}<span>${esc(p.city)}</span>${avNow(p) ? AVAIL : ''}</div>${avNow(p) && p.places.length ? `<p class="sm mut" style="margin-top:6px">Available in ${esc(listJoin([p.city, ...p.places.map(l => l.name)]))}</p>` : ''}</div>
 <div class="kv"><div><b>${p.postCount + p.premiumCount}</b><span>Posts</span></div></div>
 ${p.bio ? `<p class="txt">${esc(p.bio)}</p>` : ''}${p.interests.length ? `<div class="chips">${p.interests.map(x => `<span class="chip">${esc(x)}</span>`).join('')}</div>` : ''}
-${own ? `<p class="note">This is how collectors see your profile.${p.hidden ? ' It’s hidden from others while a report is reviewed.' : ''}</p>` : `<div class="row2">${col ? `<button class="btn go" data-act="ctoggle" data-pid="${esc(pid)}" aria-pressed="true">${ic('check', 18, 2.6)}Collected</button>` : `<button class="btn pri" data-act="ctoggle" data-pid="${esc(pid)}" aria-pressed="false">${ic('plus', 18, 2.4)}Collect</button>`}<button class="btn sec" data-act="chat" data-pid="${esc(pid)}">${mOpen ? 'Message' : `${ic('lock', 16)}Message · ${usdC(p.msgPrice)}`}</button></div>`}</div>
+${own ? `<p class="note">This is how collectors see your profile.${p.hidden ? ' It’s hidden from others while a report is reviewed.' : ''}</p>` : `<div class="row2">${col ? `<button class="btn go" data-act="ctoggle" data-pid="${esc(pid)}" aria-pressed="true">${ic('tack', 18, 2.4)}Pinned</button>` : `<button class="btn pri" data-act="ctoggle" data-pid="${esc(pid)}" aria-pressed="false">${ic('tack', 18, 2.4)}Pin</button>`}<button class="btn sec" data-act="chat" data-pid="${esc(pid)}">${mOpen ? 'Message' : `${ic('lock', 16)}Message · ${usdC(p.msgPrice)}`}</button></div>`}</div>
 <div class="ptabs" role="tablist">${['Posts', 'Premium', 'Custom'].map(t => `<button role="tab" aria-selected="${t === tab}" class="${t === tab ? 'on' : ''}" data-act="set" data-v="${t}">${t === 'Premium' && !open && p.premiumCount ? ic('lock', 14, 2.4) + ' ' : ''}${t}</button>`).join('')}</div>
 ${content}<div style="height:16px"></div></div></div>`);
       if (!over) adoptIn(el.querySelector('.cov'));
@@ -1366,7 +1366,7 @@ ${content}<div style="height:16px"></div></div></div>`);
 
   function alertRow(a, n) {
     const cls = 'li' + (n ? ' new' : '');
-    if (a.k === 'collect') return `<div class="${cls}"><span class="th">${thumbOf(a.who)}</span><span class="t"><span class="a2"><b>${esc(nameOf(a.who))}</b> collected you</span><span class="b">${ago(a.at)}</span></span><button class="sc" data-act="chat" data-pid="${esc(a.who)}">Message</button></div>`;
+    if (a.k === 'collect') return `<div class="${cls}"><span class="th">${thumbOf(a.who)}</span><span class="t"><span class="a2"><b>${esc(nameOf(a.who))}</b> pinned you</span><span class="b">${ago(a.at)}</span></span><button class="sc" data-act="chat" data-pid="${esc(a.who)}">Message</button></div>`;
     if (a.k === 'sale') {
       const x = a.x, todo = x.kind === 'custom' && !myDelivered(x.id) && !!x.buyer;
       return `<div class="${cls}"><span class="th">${thumbOf(a.who)}</span><span class="t"><span class="a2"><b>${esc(nameOf(a.who))}</b> ${saleText(x)}</span><span class="b">${ago(a.at)}, you earned ${usd(netUsd(x))}</span></span>${todo ? `<button class="sc on" data-act="deliver" data-id="${esc(x.id)}">Deliver</button>` : x.buyer ? `<button class="sc" data-act="chat" data-pid="${esc(a.who)}">Message</button>` : ''}</div>`;
@@ -1377,14 +1377,14 @@ ${content}<div style="height:16px"></div></div></div>`);
     return `<button class="${cls}" data-act="profile" data-pid="${esc(a.pid)}" data-tab="${isPrem ? 'Premium' : 'Posts'}"><span class="th">${thumbOf(a.pid)}</span><span class="t"><span class="a2"><b>${esc(nameOf(a.pid))}</b> posted${isPrem ? ' to premium' : ''}${x.text ? ': ' + esc(snip(x.text, 70)) : ''}</span><span class="b">${ago(a.at)}</span></span>${m ? `<span class="th sq">${mediaHtml(m)}</span>` : ''}</button>`;
   }
   V.alerts = el => {
-    const seen = S.prefs.seenAlertsAt || 0, kinds = {Collects: ['collect'], Sales: ['sale'], Available: ['avail'], Activity: ['post', 'deliv']};
+    const seen = S.prefs.seenAlertsAt || 0, kinds = {Pins: ['collect'], Sales: ['sale'], Available: ['avail'], Activity: ['post', 'deliv']};
     let f = 'All';
     const all0 = alerts();
     if (all0.some(a => a.at > seen)) setPrefs({seenAlertsAt: Math.max(now(), ...all0.map(a => a.at))});
     const render = () => {
       const list = alerts().filter(a => f === 'All' || kinds[f].includes(a.k));
-      paint(el, `<div class="hd"><h1>Alerts</h1></div><div class="segc">${['All', 'Collects', 'Sales', 'Available', 'Activity'].map(x => `<button class="sc${x === f ? ' on' : ''}" data-act="set" data-v="${x}">${x}</button>`).join('')}</div>
-<div class="scr" style="margin-top:10px">${list.length ? list.map(a => alertRow(a, a.at > seen)).join('') : `<p class="mut pad">${S.prefs.role === 'collected' && !hasProfile() ? 'Set up your profile to get alerts when people collect you or buy from you.' : 'Nothing here yet. Collects, sales, new posts, deliveries and who’s available show up here.'}</p>`}</div>${navHtml('alerts')}`);
+      paint(el, `<div class="hd"><h1>Alerts</h1></div><div class="segc">${['All', 'Pins', 'Sales', 'Available', 'Activity'].map(x => `<button class="sc${x === f ? ' on' : ''}" data-act="set" data-v="${x}">${x}</button>`).join('')}</div>
+<div class="scr" style="margin-top:10px">${list.length ? list.map(a => alertRow(a, a.at > seen)).join('') : `<p class="mut pad">${S.prefs.role === 'collected' && !hasProfile() ? 'Set up your profile to get alerts when people pin you or buy from you.' : 'Nothing here yet. Pins, sales, new posts, deliveries and who’s available show up here.'}</p>`}</div>${navHtml('alerts')}`);
     };
     render();
     return {update: render, nav: 'alerts', set: v => { f = v; render(); }};
@@ -1415,7 +1415,7 @@ ${content}<div style="height:16px"></div></div></div>`);
     const render = () => {
       const p = S.profiles.get(pid);
       nm.textContent = p ? `${p.name}, ${p.age}` : nameOf(pid);
-      st.textContent = p ? (avNow(p) ? 'Available now' : p.city) : collectedMe(pid) ? 'Collected you' : 'Collector';
+      st.textContent = p ? (avNow(p) ? 'Available now' : p.city) : collectedMe(pid) ? 'Pinned you' : 'Collector';
       st.className = 'b' + (avNow(p) ? ' go' : '');
       const msgs = thread(pid), sm = msgs.length + ':' + (msgs.length ? msgs[msgs.length - 1].t + ':' + msgs[msgs.length - 1].id : 0);
       const allow = canMessage(pid);
@@ -1475,11 +1475,11 @@ ${content}<div style="height:16px"></div></div></div>`);
       }
       paint(el, `<div class="hd"><h1>${esc((S.me && S.me.name) || 'You')}</h1><button class="ib" data-act="go" data-v="wallet" aria-label="Wallet">${ic('wallet')}</button><button class="ib" data-act="more" aria-label="More options">${ic('more')}</button></div>
 <div class="scr"><p class="sm mut pad16" style="margin:-4px 0 14px">Collector since ${fmtMonth(first)}</p>
-<div class="card"><div class="spl"><div><div class="lab">Spent this month</div><div class="big">${usd(spentM)}</div></div><button class="btn gh" data-act="tab" data-v="collection">View collection</button></div><div class="kv"><div><b>${cols.length}</b><span>Collected, free</span></div><div><b>${buys.length}</b><span>Purchases</span></div><div><b>${usd(spentAll)}</b><span>All-time spend</span></div></div></div>
+<div class="card"><div class="spl"><div><div class="lab">Spent this month</div><div class="big">${usd(spentM)}</div></div><button class="btn gh" data-act="tab" data-v="collection">View pinned</button></div><div class="kv"><div><b>${cols.length}</b><span>Pinned, free</span></div><div><b>${buys.length}</b><span>Purchases</span></div><div><b>${usd(spentAll)}</b><span>All-time spend</span></div></div></div>
 <button class="rowb" data-act="go" data-v="wallet">${ic('wallet')}<span>Wallet balance</span><b>${money(S.wallet.balance)}</b>${rate() ? `<span class="sm mut" style="flex:none">${approx(S.wallet.balance)}</span>` : ''}${ic('chev', 18)}</button>
 <div class="hd2"><h2>Transaction history</h2></div>
 <div class="segc">${['All', 'Premium', 'Messages', 'Custom', 'Top-ups'].map(x => `<button class="sc${x === f ? ' on' : ''}" data-act="set" data-v="${x}">${x}</button>`).join('')}</div>
-${rows || '<p class="mut pad">No transactions yet. Collecting is free; subscriptions, paid messages and custom requests show up here.</p>'}<div style="height:20px"></div></div>${navHtml('me')}`);
+${rows || '<p class="mut pad">No transactions yet. Pinning is free; subscriptions, paid messages and custom requests show up here.</p>'}<div style="height:20px"></div></div>${navHtml('me')}`);
     };
     render();
     return {update: render, nav: 'me', set: v => { f = v; render(); }};
@@ -1604,7 +1604,7 @@ ${S.config.storage ? '' : '<p class="note">Photo and video uploads aren’t swit
 <div class="row2 r-age"><label class="fld" for="f-age">Age<input id="f-age" type="number" inputmode="numeric" min="18" max="99"></label><label class="fld" for="f-city">City<input id="f-city" maxlength="40" autocomplete="address-level2"></label></div>
 <label class="fld" for="f-bio">Bio<textarea id="f-bio" rows="3" maxlength="200" placeholder="A line or two about you"></textarea></label></section>
 <section><h2>Interests</h2><p class="sm mut">Pick up to five.</p><div class="wrap" id="tags"></div></section>
-<section class="pricebox"><h2>Earning</h2><p class="sm mut">Collecting you is always free. You earn from these. Set prices in US dollars; collectors pay in bitcoin at the live rate.</p>
+<section class="pricebox"><h2>Earning</h2><p class="sm mut">Pinning you is always free. You earn from these. Set prices in US dollars; collectors pay in bitcoin at the live rate.</p>
 <label class="fld" for="f-prem">Premium subscription, $ per month<input id="f-prem" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="8"><span class="sm mut" data-sats="f-prem"></span></label>
 <div class="trow"><span class="t"><b>Charge to message</b><span class="sm mut">Collectors pay once to open a conversation with you.</span></span><button type="button" class="sw" role="switch" id="msw" aria-label="Charge to message" data-s="msw"><i></i></button></div>
 <label class="fld" for="f-msg" id="msgf">Message price, $<input id="f-msg" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="5"><span class="sm mut" data-sats="f-msg"></span></label>
@@ -1783,7 +1783,7 @@ ${pickerControls('ufile')}
 <div class="card"><div><div class="lab">Available to withdraw</div><div class="big">${money(avail)}</div>${rate() && avail ? `<div class="sm mut">${approx(avail)} at today’s rate</div>` : ''}</div><div class="kv"><div><b>${usd(m)}</b><span>This month</span></div><div><b>${myCollectors().length}</b><span>Collectors</span></div><div><b>${usd(earnedUsd)}</b><span>All time</span></div></div>
 <button class="btn pri wide" data-act="withdraw"${avail > 0 && !busy ? '' : ' disabled'}>${arm ? 'Tap again to withdraw ' + money(avail) : 'Withdraw'}</button></div>
 <div class="rowb">${ic('bank')}<span>Demo payouts: no bitcoin is sent</span></div>
-<p class="fine pad16" style="margin-top:10px">Collecting you is free. You earn from premium subscriptions, paid messages and custom requests, and keep ${100 - FEE * 100}% after a ${FEE * 100}% platform fee. Sales are listed at their dollar price; you’re paid in bitcoin. Payments and payouts are demo-only for now.</p>
+<p class="fine pad16" style="margin-top:10px">Pinning you is free. You earn from premium subscriptions, paid messages and custom requests, and keep ${100 - FEE * 100}% after a ${FEE * 100}% platform fee. Sales are listed at their dollar price; you’re paid in bitcoin. Payments and payouts are demo-only for now.</p>
 <div class="segc" style="margin-top:18px">${['Sales', 'Payouts'].map(x => `<button class="sc${x === tab ? ' on' : ''}" data-act="set" data-v="${x}">${x}</button>`).join('')}</div>
 <div style="margin-top:8px">${rows}</div><div style="height:20px"></div></div>${navHtml(tabv)}`);
     };
@@ -1839,7 +1839,7 @@ ${pickerControls('ufile')}
     chat: t => {
       const pid = t.dataset.pid;
       if (!pid || pid === S.uid) return;
-      if (!canMessage(pid)) { const p = S.profiles.get(pid); if (p && p.msgPrice > 0) return openBuy(pid, 'msg'); toast('You can message people who collected you or bought from you.'); return; }
+      if (!canMessage(pid)) { const p = S.profiles.get(pid); if (p && p.msgPrice > 0) return openBuy(pid, 'msg'); toast('You can message people who pinned you or bought from you.'); return; }
       go('chat', {pid});
     },
     collect: t => toggleCollect(t.dataset.pid, true),

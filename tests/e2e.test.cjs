@@ -326,11 +326,12 @@ async function signup(page, role, name, email) {
       if (n < 7) throw new Error('expected creator + 6 samples, got ' + n);
     });
 
-    await step('collector collects', async () => {
+    await step('client pins the provider', async () => {
       const slide = B.locator(`.slide[data-pid="${aId}"]`);
+      same(await slide.locator('.pill[data-act="collect"]').innerText(), 'Pin');
       await slide.locator('.pill[data-act="collect"]').click();
-      await toast(B, new RegExp(`Collected ${aName}`));
-      await slide.locator('.pill.on', { hasText: 'Collected' }).waitFor();
+      await toast(B, new RegExp(`Pinned ${aName}`));
+      await slide.locator('.pill.on', { hasText: 'Pinned' }).waitFor();
     });
 
     await step('collector steps through photos with a tap', async () => {
@@ -535,7 +536,8 @@ async function signup(page, role, name, email) {
     await step('creator sees collect and sales in Alerts', async () => {
       await A.reload();
       await tab(A, 'alerts');
-      await A.locator('.li', { hasText: 'collected you' }).waitFor();
+      await A.locator('.li', { hasText: 'pinned you' }).waitFor();
+      same(await A.locator('.segc').first().innerText(), 'All Pins Sales Available Activity');
       await A.locator('.li', { hasText: 'subscribed to your premium posts' }).waitFor();
       await A.locator('.li', { hasText: 'requested a custom photo' }).waitFor();
       await pillsOk(A);
@@ -782,11 +784,22 @@ async function signup(page, role, name, email) {
       await B.locator('#q').press('Escape');
     });
 
-    await step('collection tab lists collected people', async () => {
-      same(await B.locator('.ftabs').first().innerText(), 'Favorites Explore Available');
+    await step('Pinned tab lists pinned people; the profile button unpins and pins again', async () => {
+      same(await B.locator('.ftabs').first().innerText(), 'Pinned Explore Available');
       await B.locator('.ftabs [data-v="collected"]').click();
       await B.locator('.pc', { hasText: aName }).waitFor();
-      same(await B.locator('.ftabs [aria-selected="true"]').innerText(), 'Favorites');
+      same(await B.locator('.ftabs [aria-selected="true"]').innerText(), 'Pinned');
+      await B.locator('.hd2', { hasText: /^\d+ pinned/ }).waitFor();
+      await B.locator('.pc', { hasText: aName }).click();
+      const btn = B.locator('[data-act="ctoggle"]');
+      same(await btn.innerText(), 'Pinned');
+      same(await btn.getAttribute('aria-pressed'), 'true');
+      await btn.click();
+      await toast(B, new RegExp(`Unpinned ${aName}`));
+      await B.locator('[data-act="ctoggle"][aria-pressed="false"]', { hasText: 'Pin' }).waitFor();
+      await B.locator('[data-act="ctoggle"]').click();
+      await toast(B, new RegExp(`Pinned ${aName}`));
+      await B.locator('[data-act="ctoggle"][aria-pressed="true"]', { hasText: 'Pinned' }).waitFor();
     });
 
     await step('sign out and back in keeps data', async () => {

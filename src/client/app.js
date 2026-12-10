@@ -1157,11 +1157,10 @@ ${tags.length ? `<span class="lab">Interest</span><div class="wrap">${tags.map(x
 
   // ---- views ------------------------------------------------------------------------------------------------
   V.welcome = el => {
-    const seeds = [6, 13, 2, 19, 4, 11, 21, 3, 17];
-    el.innerHTML = `<div class="wel"><div class="wart" aria-hidden="true">${seeds.map(s => `<div>${art(s)}</div>`).join('')}</div><div class="wp">
+    el.innerHTML = `<div class="wel"><div class="wp">
 <h1 class="brand">Welcome</h1><p class="lede">Full-screen profiles, one person at a time. Choose who you want to meet.</p>
-<button class="choice a" data-act="role" data-v="collector">${ic('mark', 26)}<span class="ct"><b>Collector</b><small>Browse people and unlock what you love.</small></span>${ic('chev', 20)}</button>
-<button class="choice b" data-act="role" data-v="collected">${ic('image', 26)}<span class="ct"><b>Collectee</b><small>Post media, earn, and have fun.</small></span>${ic('chev', 20)}</button>
+<button class="choice a" data-act="role" data-v="collected">${ic('image', 26)}<span class="ct"><b>Provider</b><small>Post media, earn, and have fun.</small></span>${ic('chev', 20)}</button>
+<button class="choice b" data-act="role" data-v="collector">${ic('mark', 26)}<span class="ct"><b>Client</b><small>Browse people and unlock what you love.</small></span>${ic('chev', 20)}</button>
 ${S.uid ? '<p class="fine">You can switch sides any time.</p>' : `<p class="fine ctr">Already have an account? <button class="lk2" data-act="signin">Sign in</button></p>`}
 <p class="fine ctr legal"><a href="/terms" target="_blank" rel="noopener">Terms</a> · <a href="/privacy" target="_blank" rel="noopener">Privacy</a> · 18+ only</p></div></div>`;
     return {};

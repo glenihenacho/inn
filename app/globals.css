@@ -280,10 +280,7 @@ p{margin:0}
 .trow .t{flex:1;display:flex;flex-direction:column;gap:2px}
 .rowb.in{margin:0;width:100%}
 .cntw{color:var(--go)}
-.wel{position:absolute;inset:0;display:flex;flex-direction:column}
-.wart{flex:1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:1fr;gap:4px;padding:4px;overflow:hidden;min-height:120px}
-.wart>div{position:relative;border-radius:12px;overflow:hidden}
-.wart svg{position:absolute;inset:0;width:100%;height:100%}
+.wel{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;overflow-y:auto}
 .wp{flex:none;padding:20px 20px calc(24px + var(--sab));display:flex;flex-direction:column;gap:12px}
 .brand{font-size:44px;letter-spacing:-.035em;line-height:1}
 .lede{font-size:16px;color:#d4d4da;max-width:34ch}

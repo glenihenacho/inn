@@ -109,7 +109,7 @@ async function codeSignIn(page, email, name) {
 }
 async function signup(page, role, name, email) {
   await page.goto(BASE);
-  await page.locator(role === 'collected' ? 'button.choice.b' : 'button.choice.a').click();
+  await page.locator(`button.choice[data-v="${role === 'collected' ? 'collected' : 'collector'}"]`).click();
   await codeSignIn(page, email, name);
 }
 
@@ -133,8 +133,9 @@ async function signup(page, role, name, email) {
       await A.goto(BASE);
       await A.locator('h1.brand', { hasText: 'Welcome' }).waitFor();
       same((await A.locator('.wp .lede').textContent()), 'Full-screen profiles, one person at a time. Choose who you want to meet.');
-      same((await A.locator('button.choice.a .ct').innerText()), 'Collector Browse people and unlock what you love.');
-      same((await A.locator('button.choice.b .ct').innerText()), 'Collectee Post media, earn, and have fun.');
+      same((await A.locator('button.choice .ct').allInnerTexts()).join(' | '), 'Provider Post media, earn, and have fun. | Client Browse people and unlock what you love.');
+      same((await A.locator('button.choice').evaluateAll(bs => bs.map(b => b.dataset.v))).join(), 'collected,collector');
+      same(await A.locator('.wel :is(svg, img, video):not(button svg)').count(), '0'); // no media preview
       await A.locator('.legal a[href="/terms"]').waitFor();
       await shot(A, '01-welcome');
     });
@@ -716,14 +717,14 @@ async function signup(page, role, name, email) {
       await M.locator('#asub').click();
       await M.locator('#a-code').waitFor();
       await M.locator('#a-code').fill(await lastCode('admin@example.test'));
-      await M.locator('#a-name, nav.tabs, button.choice.a').first().waitFor();
+      await M.locator('#a-name, nav.tabs, button.choice').first().waitFor();
       if (await M.locator('#a-name').count()) {
         await M.locator('#a-name').fill('Admin');
         await M.locator('#a-adult').check();
         await M.locator('#asub').click();
       }
-      await M.locator('button.choice.a, nav.tabs').first().waitFor();
-      if (await M.locator('button.choice.a').count()) await M.locator('button.choice.a').click();
+      await M.locator('button.choice, nav.tabs').first().waitFor();
+      if (await M.locator('button.choice').count()) await M.locator('button.choice[data-v="collector"]').click();
       await M.locator('nav.tabs').waitFor();
       await tab(M, 'me');
       await M.locator('[data-act="more"]').first().click();

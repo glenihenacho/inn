@@ -3,9 +3,9 @@ import './globals.css';
 export const metadata = {
   title: 'Shhh',
   description: 'Full-screen profiles, one person at a time. Choose who you want to meet.',
-  applicationName: 'innuendo.cc',
+  applicationName: 'Shhh',
   robots: { index: true, follow: true },
-  appleWebApp: { capable: true, title: 'innuendo.cc', statusBarStyle: 'black-translucent' },
+  appleWebApp: { capable: true, title: 'Shhh', statusBarStyle: 'black-translucent' },
 };
 
 export const viewport = {

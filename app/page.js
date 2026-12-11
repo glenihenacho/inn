@@ -5,7 +5,7 @@ export default function Home() {
     <>
       <div id="app" />
       <noscript>
-        <div className="nojs">Collect needs JavaScript to run.</div>
+        <div className="nojs">This page needs JavaScript to run.</div>
       </noscript>
       <Boot />
     </>

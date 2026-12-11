@@ -12,20 +12,20 @@ export function emailConfigured() {
   return !!apiKey();
 }
 
-const FROM = () => process.env.EMAIL_FROM || 'Collect <onboarding@resend.dev>';
+const FROM = () => process.env.EMAIL_FROM || 'innuendo.cc <onboarding@resend.dev>';
 const API = () => (process.env.RESEND_API_URL || 'https://api.resend.com').replace(/\/$/, '');
 
 export async function sendLoginCode(to, code) {
   const key = apiKey();
   if (!key) throw new HttpError(503, 'email_not_configured', 'Email sign-in isn’t set up yet. Check back soon.');
-  const text = `Your Collect sign-in code is ${code}\n\nIt expires in 10 minutes. If you didn’t ask for it, you can ignore this email.`;
-  const html = `<div style="font-family:Inter,Arial,sans-serif;font-size:16px;color:#111;line-height:1.5"><p>Your Collect sign-in code is</p><p style="font-size:32px;font-weight:700;letter-spacing:6px;margin:8px 0">${code}</p><p style="color:#555">It expires in 10 minutes. If you didn’t ask for it, you can ignore this email.</p></div>`;
+  const text = `Your innuendo.cc sign-in code is ${code}\n\nIt expires in 10 minutes. If you didn’t ask for it, you can ignore this email.`;
+  const html = `<div style="font-family:Inter,Arial,sans-serif;font-size:16px;color:#111;line-height:1.5"><p>Your innuendo.cc sign-in code is</p><p style="font-size:32px;font-weight:700;letter-spacing:6px;margin:8px 0">${code}</p><p style="color:#555">It expires in 10 minutes. If you didn’t ask for it, you can ignore this email.</p></div>`;
   let res;
   try {
     res = await fetch(`${API()}/emails`, {
       method: 'POST',
       headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ from: FROM(), to: [to], subject: `${code} is your Collect code`, text, html }),
+      body: JSON.stringify({ from: FROM(), to: [to], subject: `${code} is your innuendo.cc code`, text, html }),
       signal: AbortSignal.timeout(15000),
     });
   } catch (e) {
@@ -41,7 +41,7 @@ export async function sendLoginCode(to, code) {
     }
     console.error('[email] provider refused', res.status, detail);
     if (res.status === 403 || res.status === 422) {
-      throw new HttpError(502, 'email_refused', 'We couldn’t send a code to that address yet. Collect is still being set up.');
+      throw new HttpError(502, 'email_refused', 'We couldn’t send a code to that address yet. Sign-in by email is still being set up.');
     }
     throw new HttpError(502, 'email_failed', 'We couldn’t send the code. Try again in a moment.');
   }

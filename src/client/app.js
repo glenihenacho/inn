@@ -1927,7 +1927,7 @@ ${pickerControls('ufile')}
     try { r = await api('GET', 'session'); }
     catch (e) {
       if (e.code === 'setup_required') return status('<h2>Almost live</h2><p>This app isn’t connected to its database yet. Check back soon.</p>');
-      return status(`<h2>Can’t reach Collect</h2><p>${esc(e.message)}</p><button class="btn pri" data-act="reload">Try again</button>`);
+      return status(`<h2>Can’t connect</h2><p>${esc(e.message)}</p><button class="btn pri" data-act="reload">Try again</button>`);
     }
     if (r.setupRequired) return status('<h2>Almost live</h2><p>This app isn’t connected to its database yet. Check back soon.</p>');
     S.config.storage = !!r.storage;

@@ -210,7 +210,7 @@ route('POST', 'auth/verify', async (req, _p, body) => {
       return json({ ok: false, signupRequired: true });
     }
     const name = oneLine(body.name, 40, { required: true, label: 'Your name' });
-    if (body.adult !== true) throw bad('You need to be 18 or older to use Collect.');
+    if (body.adult !== true) throw bad('You need to be 18 or older to sign up.');
     if (body.terms !== true) throw bad('Please agree to the Terms and Privacy Policy.');
     await rateLimit(`signup:${ip}`, 10, 3600, 'Too many sign-ups from here. Try again later.');
     const role = body.role === 'collector' || body.role === 'collected' ? body.role : null;

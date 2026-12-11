@@ -66,7 +66,7 @@ export function start(root) {
     send: '<path d="M12 19V5M6 11l6-6 6 6"/>', mute: '<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9l4 6M21 9l-4 6"/>', sound: '<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 8.5a5 5 0 0 1 0 7"/>',
     card: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M3 10h18"/>',
     bank: '<path d="M3 10l9-6 9 6M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18"/>', chev: '<path d="M9 6l6 6-6 6"/>', image: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/>',
-    mark: '<path d="M6 3h12v18l-6-4-6 4z"/>', swap: '<path d="M7 7h12l-3-3M17 17H5l3 3"/>', play: '<path d="M8 5l11 7-11 7z"/>', spark: '<path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z"/>',
+    mark: '<path d="M6 3h12v18l-6-4-6 4z"/>', dollar: '<path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>', swap: '<path d="M7 7h12l-3-3M17 17H5l3 3"/>', play: '<path d="M8 5l11 7-11 7z"/>', spark: '<path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z"/>',
     flag: '<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>', ban: '<circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/>', out: '<path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10"/>',
     shield: '<path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/>', key: '<circle cx="8" cy="15" r="3.5"/><path d="M10.5 12.5L19 4M16 7l2.5 2.5"/>',
     doc: '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/>', hist: '<path d="M4 12a8 8 0 1 0 2.6-5.9"/><path d="M4 4.5v4h4"/><path d="M12 8v4.3l2.8 1.7"/>', trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>'
@@ -1160,7 +1160,7 @@ ${tags.length ? `<span class="lab">Interest</span><div class="wrap">${tags.map(x
     el.innerHTML = `<div class="wel"><div class="wp">
 <h1 class="brand">Welcome</h1><p class="lede">Full-screen profiles, one person at a time. Choose who you want to meet.</p>
 <button class="choice a" data-act="role" data-v="collected">${ic('image', 26)}<span class="ct"><b>Provider</b><small>Post media, earn, and have fun.</small></span>${ic('chev', 20)}</button>
-<button class="choice b" data-act="role" data-v="collector">${ic('mark', 26)}<span class="ct"><b>Client</b><small>Browse people and unlock what you love.</small></span>${ic('chev', 20)}</button>
+<button class="choice b" data-act="role" data-v="collector">${ic('dollar', 26)}<span class="ct"><b>Client</b><small>Browse people and unlock what you love.</small></span>${ic('chev', 20)}</button>
 ${S.uid ? '<p class="fine">You can switch sides any time.</p>' : `<p class="fine ctr">Already have an account? <button class="lk2" data-act="signin">Sign in</button></p>`}
 <p class="fine ctr legal"><a href="/terms" target="_blank" rel="noopener">Terms</a> · <a href="/privacy" target="_blank" rel="noopener">Privacy</a> · 18+ only</p></div></div>`;
     return {};

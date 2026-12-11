@@ -109,12 +109,15 @@ export function start(root) {
     }
     return `<svg viewBox="0 0 300 534" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs><linearGradient id="${g}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${p[0]}"/><stop offset="1" stop-color="${p[1]}"/></linearGradient></defs><rect width="300" height="534" fill="url(#${g})"/>${sun}${L}</svg>`;
   }
+  // Videos start a hair past zero. Without that, Safari on iPhone never loads a paused video, so a thumbnail
+  // stays blank; with it, every browser fetches the start and shows the first frame.
+  const vsrc = u => u + '#t=0.001';
   function mediaHtml(m, o = {}) {
     if (!m) return '<div class="ph"></div>';
     if (m.t === 'art') return art(m.seed);
     const u = safeUrl(m.url);
     if (!u) return '<div class="ph"></div>';
-    if (m.t === 'video') return `<video src="${esc(u)}" muted playsinline loop preload="metadata"${o.play ? ' autoplay' : ''}></video>`;
+    if (m.t === 'video') return `<video src="${esc(vsrc(u))}" muted playsinline loop preload="metadata"${o.play ? ' autoplay' : ''}></video>`;
     return `<img src="${esc(u)}" alt="" loading="lazy" decoding="async">`;
   }
   const MAPBG = (() => {
@@ -750,8 +753,9 @@ ${p.bio ? `<p class="bio">${esc(p.bio)}</p>` : ''}${p.interests.length ? `<div c
   // its loaded element moves on screen instead of a fresh copy, so stepping to it shows it at once, not black first.
   const WARM = new Map();
   function warm(m) {
-    const u = m && m.t !== 'art' ? safeUrl(m.url) : null;
-    if (!u) return null;
+    const u0 = m && m.t !== 'art' ? safeUrl(m.url) : null;
+    if (!u0) return null;
+    const u = m.t === 'video' ? vsrc(u0) : u0; // the same src the on-screen copy has, so it can be swapped in
     let w = WARM.get(u);
     if (w) WARM.delete(u);
     else if (m.t === 'video') {

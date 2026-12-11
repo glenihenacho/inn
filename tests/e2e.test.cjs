@@ -492,6 +492,8 @@ async function signup(page, role, name, email) {
     });
 
     await step('viewer opens premium media and steps through', async () => {
+      // A video thumbnail loads its first frame (iPhones leave a paused video blank unless its src starts past zero).
+      await B.waitForFunction(() => { const v = document.querySelector('.post .pgi video'); return v && /#t=0\.001$/.test(v.getAttribute('src')) && v.readyState >= 2; });
       await B.locator('.post .pgi[data-sc^="post:"]').first().click();
       await B.locator('.vw .bar', { hasText: 'Premium · 1 of 3' }).waitFor();
       await B.locator('.vw .cap', { hasText: 'Studio day' }).waitFor();

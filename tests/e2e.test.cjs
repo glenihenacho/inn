@@ -585,7 +585,7 @@ async function signup(page, role, name, email) {
       await A.locator('.sec-t', { hasText: 'Delivered' }).waitFor();
     });
 
-    await step('creator Home is a dashboard: earnings, collectors and top supporters by time', async () => {
+    await step('creator Home is a dashboard: earnings, clients and top supporters by time', async () => {
       await A.locator('[data-act="back"]').first().click();
       await tab(A, 'home');
       await A.locator('.hd.dash h1', { hasText: 'Home' }).waitFor();
@@ -594,7 +594,7 @@ async function signup(page, role, name, email) {
       const hb = await A.locator('.hd.dash [aria-label="Transaction history"]').boundingBox(), ab = await A.locator('.hd.dash [aria-label="New post"]').boundingBox(), vw = A.viewportSize().width;
       if (!hb || !ab || hb.x > 16 || ab.x + ab.width < vw - 16 || hb.y > 20 || Math.abs(hb.y - ab.y) > 1) throw new Error('header buttons are misplaced ' + JSON.stringify({ hb, ab }));
       const earn = A.locator('.dsh .card.earn');
-      await earn.filter({ hasText: 'Earned this month' }).filter({ hasText: '$24' }).filter({ hasText: /1\s*collector/ }).waitFor(); // 80% of $10 + $4 + $16
+      await earn.filter({ hasText: 'Earned this month' }).filter({ hasText: '$24' }).filter({ hasText: /1\s*client/ }).waitFor(); // 80% of $10 + $4 + $16
       // This month is picked by default and matches the card; Ben is the top supporter with everything.
       await A.locator('.dsh .sc.on[aria-pressed="true"]', { hasText: 'Month' }).waitFor();
       await A.locator('.sums', { hasText: '$24 from 1 supporter this month' }).waitFor();

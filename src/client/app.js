@@ -1328,7 +1328,7 @@ ${S.uid ? '<p class="fine">You can switch sides any time.</p>' : `<p class="fine
         else if (open) content = (psub ? `<button class="rowb" data-act="subman" data-pid="${esc(pid)}" style="margin:0 16px 12px">${ic('check')}<span>Subscribed</span><span class="sm mut" style="flex:none">${esc(subLine(psub))}</span>${ic('chev', 18)}</button>` : '') + `<div class="tline">${R.map(x => postHtml(p, x, own)).join('')}</div>${latest(n, R.length)}`;
         else content = `<div class="pw"><div class="pwh">${ic('lock', 20)}<b>${n} premium ${n === 1 ? 'post' : 'posts'}</b></div><p class="mut">Subscribe to see everything ${esc(p.name)} posts as premium. Monthly, cancel anytime.</p><button class="btn pri wide" data-act="buy" data-pid="${esc(pid)}" data-k="premium">Subscribe · ${usdC(p.premiumPrice)}/month</button></div><div class="tline">${R.map(x => postHtml(p, x, false)).join('')}</div>`;
       } else if (own) {
-        content = `<div class="pw">${p.customOn ? `<b>Custom requests are on</b><p class="mut">Collectors can request a photo or video made for them for ${usdC(p.customPrice)}, paid in bitcoin. Requests arrive in Me.</p><button class="btn sec wide" data-act="go" data-v="requests">See requests</button>` : '<b>Custom requests are off</b><p class="mut">Turn them on in Edit profile to take paid requests.</p><button class="btn sec wide" data-act="go" data-v="setup">Edit profile</button>'}</div>`;
+        content = `<div class="pw">${p.customOn ? `<b>Custom requests are on</b><p class="mut">Clients can request a photo or video made for them for ${usdC(p.customPrice)}, paid in bitcoin. Requests arrive in Me.</p><button class="btn sec wide" data-act="go" data-v="requests">See requests</button>` : '<b>Custom requests are off</b><p class="mut">Turn them on in Edit profile to take paid requests.</p><button class="btn sec wide" data-act="go" data-v="setup">Edit profile</button>'}</div>`;
       } else {
         content = (p.customOn ? `<div class="pw"><div class="pwh">${ic('spark', 20)}<b>Request a custom</b></div><p class="mut">A photo or video ${esc(p.name)} makes just for you. Only you can see it.</p><div class="price"><span class="big">${usdC(p.customPrice)}</span><span class="mut">per request, paid in bitcoin</span></div><button class="btn pri wide" data-act="custom" data-pid="${esc(pid)}">Request custom</button></div>` : `<p class="mut pad">${esc(p.name)} isn’t taking custom requests right now.</p>`)
           + (reqs.length ? `<div class="sec-t">Your requests</div>${reqs.map(x => reqCard(p, x)).join('')}` : '');
@@ -1338,7 +1338,7 @@ ${S.uid ? '<p class="fine">You can switch sides any time.</p>' : `<p class="fine
 <div><h1 class="pn">${esc(p.name)}, ${p.age}</h1><div class="meta mut" style="margin-top:6px">${ic('pin', 15)}<span>${esc(p.city)}</span>${avNow(p) ? AVAIL : ''}</div>${avNow(p) && p.places.length ? `<p class="sm mut" style="margin-top:6px">Available in ${esc(listJoin([p.city, ...p.places.map(l => l.name)]))}</p>` : ''}</div>
 <div class="kv"><div><b>${p.postCount + p.premiumCount}</b><span>Posts</span></div></div>
 ${p.bio ? `<p class="txt">${esc(p.bio)}</p>` : ''}${p.interests.length ? `<div class="chips">${p.interests.map(x => `<span class="chip">${esc(x)}</span>`).join('')}</div>` : ''}
-${own ? `<p class="note">This is how collectors see your profile.${p.hidden ? ' It’s hidden from others while a report is reviewed.' : ''}</p>` : `<div class="row2">${col ? `<button class="btn go" data-act="ctoggle" data-pid="${esc(pid)}" aria-pressed="true">${ic('tack', 18, 2.4)}Pinned</button>` : `<button class="btn pri" data-act="ctoggle" data-pid="${esc(pid)}" aria-pressed="false">${ic('tack', 18, 2.4)}Pin</button>`}<button class="btn sec" data-act="chat" data-pid="${esc(pid)}">${mOpen ? 'Message' : `${ic('lock', 16)}Message · ${usdC(p.msgPrice)}`}</button></div>`}</div>
+${own ? `<p class="note">This is how clients see your profile.${p.hidden ? ' It’s hidden from others while a report is reviewed.' : ''}</p>` : `<div class="row2">${col ? `<button class="btn go" data-act="ctoggle" data-pid="${esc(pid)}" aria-pressed="true">${ic('tack', 18, 2.4)}Pinned</button>` : `<button class="btn pri" data-act="ctoggle" data-pid="${esc(pid)}" aria-pressed="false">${ic('tack', 18, 2.4)}Pin</button>`}<button class="btn sec" data-act="chat" data-pid="${esc(pid)}">${mOpen ? 'Message' : `${ic('lock', 16)}Message · ${usdC(p.msgPrice)}`}</button></div>`}</div>
 <div class="ptabs" role="tablist">${['Posts', 'Premium', 'Custom'].map(t => `<button role="tab" aria-selected="${t === tab}" class="${t === tab ? 'on' : ''}" data-act="set" data-v="${t}">${t === 'Premium' && !open && p.premiumCount ? ic('lock', 14, 2.4) + ' ' : ''}${t}</button>`).join('')}</div>
 ${content}<div style="height:16px"></div></div></div>`);
       if (!over) adoptIn(el.querySelector('.cov'));
@@ -1399,7 +1399,7 @@ ${content}<div style="height:16px"></div></div></div>`);
       const th = threadIds().map(id => ({id, msgs: thread(id)})).filter(x => x.msgs.length).map(x => ({...x, last: x.msgs[x.msgs.length - 1], un: unreadOf(x.id)})).sort((a, b) => b.last.t - a.last.t).filter(x => !s || nameOf(x.id).toLowerCase().includes(s));
       const st = box.scrollTop;
       box.innerHTML = `${av.length && !s ? `<div class="sec-t">Available now</div><div class="hs">${av.map(p => `<button class="avb" data-act="chat" data-pid="${esc(p.id)}"><span class="thw"><span class="th t62">${thumbOf(p.id)}</span><span class="dot"></span></span><span class="nm2">${esc(p.name)}</span></button>`).join('')}</div>` : ''}
-<div class="sec-t">Messages</div>${th.length ? th.map(x => { const p = S.profiles.get(x.id); return `<button class="li" data-act="chat" data-pid="${esc(x.id)}"><span class="thw"><span class="th t52">${thumbOf(x.id)}</span>${avNow(p) ? '<span class="dot"></span>' : ''}</span><span class="t"><span class="a">${esc(nameOf(x.id))}</span><span class="b${x.un ? ' un' : ''}">${x.last.me ? 'You: ' : ''}${esc(x.last.m)}</span></span><span class="amt"><small>${ago(x.last.t)}</small>${x.un ? `<span class="cnt">${x.un}</span>` : ''}</span></button>`; }).join('') : `<p class="mut pad">${s ? 'No conversations match that.' : S.prefs.role === 'collected' ? 'Collectors who message you show up here.' : 'Message someone from their profile to start a conversation.'}</p>`}`;
+<div class="sec-t">Messages</div>${th.length ? th.map(x => { const p = S.profiles.get(x.id); return `<button class="li" data-act="chat" data-pid="${esc(x.id)}"><span class="thw"><span class="th t52">${thumbOf(x.id)}</span>${avNow(p) ? '<span class="dot"></span>' : ''}</span><span class="t"><span class="a">${esc(nameOf(x.id))}</span><span class="b${x.un ? ' un' : ''}">${x.last.me ? 'You: ' : ''}${esc(x.last.m)}</span></span><span class="amt"><small>${ago(x.last.t)}</small>${x.un ? `<span class="cnt">${x.un}</span>` : ''}</span></button>`; }).join('') : `<p class="mut pad">${s ? 'No conversations match that.' : S.prefs.role === 'collected' ? 'Clients who message you show up here.' : 'Message someone from their profile to start a conversation.'}</p>`}`;
       box.scrollTop = st;
     };
     q.addEventListener('input', render);
@@ -1415,7 +1415,7 @@ ${content}<div style="height:16px"></div></div></div>`);
     const render = () => {
       const p = S.profiles.get(pid);
       nm.textContent = p ? `${p.name}, ${p.age}` : nameOf(pid);
-      st.textContent = p ? (avNow(p) ? 'Available now' : p.city) : collectedMe(pid) ? 'Pinned you' : 'Collector';
+      st.textContent = p ? (avNow(p) ? 'Available now' : p.city) : collectedMe(pid) ? 'Pinned you' : 'Client';
       st.className = 'b' + (avNow(p) ? ' go' : '');
       const msgs = thread(pid), sm = msgs.length + ':' + (msgs.length ? msgs[msgs.length - 1].t + ':' + msgs[msgs.length - 1].id : 0);
       const allow = canMessage(pid);
@@ -1474,7 +1474,7 @@ ${content}<div style="height:16px"></div></div></div>`);
         else rows += `<div class="li"><span class="th ico">${ic('plus', 20)}</span><span class="t"><span class="a">Added bitcoin</span><span class="b">${fmtDT(x.at)}${x.usd != null ? ' · ' + money(x.amount) : ''}</span></span><span class="amt pos">+${x.usd != null ? usd(x.usd) : money(x.amount)}<small>Completed</small></span></div>`;
       }
       paint(el, `<div class="hd"><h1>${esc((S.me && S.me.name) || 'You')}</h1><button class="ib" data-act="go" data-v="wallet" aria-label="Wallet">${ic('wallet')}</button><button class="ib" data-act="more" aria-label="More options">${ic('more')}</button></div>
-<div class="scr"><p class="sm mut pad16" style="margin:-4px 0 14px">Collector since ${fmtMonth(first)}</p>
+<div class="scr"><p class="sm mut pad16" style="margin:-4px 0 14px">Client since ${fmtMonth(first)}</p>
 <div class="card"><div class="spl"><div><div class="lab">Spent this month</div><div class="big">${usd(spentM)}</div></div><button class="btn gh" data-act="tab" data-v="collection">View pinned</button></div><div class="kv"><div><b>${cols.length}</b><span>Pinned, free</span></div><div><b>${buys.length}</b><span>Purchases</span></div><div><b>${usd(spentAll)}</b><span>All-time spend</span></div></div></div>
 <button class="rowb" data-act="go" data-v="wallet">${ic('wallet')}<span>Wallet balance</span><b>${money(S.wallet.balance)}</b>${rate() ? `<span class="sm mut" style="flex:none">${approx(S.wallet.balance)}</span>` : ''}${ic('chev', 18)}</button>
 <div class="hd2"><h2>Transaction history</h2></div>
@@ -1543,13 +1543,13 @@ ${subs.length ? `<div class="sec-t">Subscriptions</div>${subs.map(subRow).join('
         return x.id ? `<button class="li sup" data-act="chat" data-pid="${esc(x.id)}">${inner}</button>` : `<div class="li sup">${inner}</div>`;
       };
       const body = !p
-        ? `<div class="msg"><h2>Set up your profile</h2><p>Your earnings and top supporters show up here once collectors can find you.</p><button class="btn pri" data-act="go" data-v="setup">Set up profile</button></div>`
+        ? `<div class="msg"><h2>Set up your profile</h2><p>Your earnings and top supporters show up here once clients can find you.</p><button class="btn pri" data-act="go" data-v="setup">Set up profile</button></div>`
         : `<div class="scr dsh">${p.hidden ? '<p class="banner">Your profile is hidden from others while our team reviews a report.</p>' : ''}
-<button class="card earn" data-act="go" data-v="earnings"><span class="t"><span class="lab">Earned this month</span><span class="big">${usd(earnedM)}</span></span><span class="k"><b>${coll.length}</b><span>${coll.length === 1 ? 'collector' : 'collectors'}</span></span>${ic('chev', 18)}</button>
+<button class="card earn" data-act="go" data-v="earnings"><span class="t"><span class="lab">Earned this month</span><span class="big">${usd(earnedM)}</span></span><span class="k"><b>${coll.length}</b><span>${coll.length === 1 ? 'client' : 'clients'}</span></span>${ic('chev', 18)}</button>
 <div class="hd2"><h2>Top supporters</h2></div>
 <div class="segc" role="group" aria-label="Time period">${RANGES.map(([k, l]) => `<button class="sc${k === drange ? ' on' : ''}" data-act="set" data-v="${k}" aria-pressed="${k === drange}">${l}</button>`).join('')}</div>
 ${list.length ? `<p class="sm mut sums">${usd(total)} from ${list.length} ${list.length === 1 ? 'supporter' : 'supporters'} ${when}</p><div class="sups">${list.map(row).join('')}</div>`
-    : `<p class="mut pad">${ss.length ? `No purchases ${when}.` : 'No one has bought from you yet. Collectors who subscribe to premium, pay to message you or request a custom show up here, ranked by what they spend.'}</p>`}
+    : `<p class="mut pad">${ss.length ? `No purchases ${when}.` : 'No one has bought from you yet. Clients who subscribe to premium, pay to message you or request a custom show up here, ranked by what they spend.'}</p>`}
 <div style="height:20px"></div></div>`;
       const html = `<div class="hd dash"><button class="ib" data-act="go" data-v="earnings" aria-label="Transaction history">${ic('hist', 24)}</button><h1>Home</h1><button class="ib" data-act="go" data-v="upload" aria-label="New post">${ic('plus', 24, 2.2)}</button></div>${body}${navHtml('home')}`;
       if (html !== last) { last = html; paint(el, html); }
@@ -1563,7 +1563,7 @@ ${list.length ? `<p class="sm mut sums">${usd(total)} from ${list.length} ${list
     let sig = '';
     const render = force => {
       const p = S.profiles.get(S.uid);
-      if (!p) { sig = ''; return paint(el, `<div class="hd"><h1>Me</h1><button class="ib" data-act="more" aria-label="More options">${ic('more')}</button></div><div class="msg"><h2>Set up your profile</h2><p>Add a profile photo, background photos or videos, a few details and how you want to earn, so collectors can find you.</p><button class="btn pri" data-act="go" data-v="setup">Set up profile</button></div>${navHtml('me')}`); }
+      if (!p) { sig = ''; return paint(el, `<div class="hd"><h1>Me</h1><button class="ib" data-act="more" aria-label="More options">${ic('more')}</button></div><div class="msg"><h2>Set up your profile</h2><p>Add a profile photo, background photos or videos, a few details and how you want to earn, so clients can find you.</p><button class="btn pri" data-act="go" data-v="setup">Set up profile</button></div>${navHtml('me')}`); }
       const L = pub(p), ss = sales(), on = avNow(p), np = p.places.length + 1;
       const pending = ss.filter(x => x.kind === 'custom' && !myDelivered(x.id) && x.buyer).length;
       const psub = subOf('plan'), pOn = planOn();
@@ -1604,11 +1604,11 @@ ${S.config.storage ? '' : '<p class="note">Photo and video uploads aren’t swit
 <div class="row2 r-age"><label class="fld" for="f-age">Age<input id="f-age" type="number" inputmode="numeric" min="18" max="99"></label><label class="fld" for="f-city">City<input id="f-city" maxlength="40" autocomplete="address-level2"></label></div>
 <label class="fld" for="f-bio">Bio<textarea id="f-bio" rows="3" maxlength="200" placeholder="A line or two about you"></textarea></label></section>
 <section><h2>Interests</h2><p class="sm mut">Pick up to five.</p><div class="wrap" id="tags"></div></section>
-<section class="pricebox"><h2>Earning</h2><p class="sm mut">Pinning you is always free. You earn from these. Set prices in US dollars; collectors pay in bitcoin at the live rate.</p>
+<section class="pricebox"><h2>Earning</h2><p class="sm mut">Pinning you is always free. You earn from these. Set prices in US dollars; clients pay in bitcoin at the live rate.</p>
 <label class="fld" for="f-prem">Premium subscription, $ per month<input id="f-prem" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="8"><span class="sm mut" data-sats="f-prem"></span></label>
-<div class="trow"><span class="t"><b>Charge to message</b><span class="sm mut">Collectors pay once to open a conversation with you.</span></span><button type="button" class="sw" role="switch" id="msw" aria-label="Charge to message" data-s="msw"><i></i></button></div>
+<div class="trow"><span class="t"><b>Charge to message</b><span class="sm mut">Clients pay once to open a conversation with you.</span></span><button type="button" class="sw" role="switch" id="msw" aria-label="Charge to message" data-s="msw"><i></i></button></div>
 <label class="fld" for="f-msg" id="msgf">Message price, $<input id="f-msg" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="5"><span class="sm mut" data-sats="f-msg"></span></label>
-<div class="trow"><span class="t"><b>Custom requests</b><span class="sm mut">Collectors pay you to make a photo or video just for them.</span></span><button type="button" class="sw" role="switch" id="csw" aria-label="Custom requests" data-s="csw"><i></i></button></div>
+<div class="trow"><span class="t"><b>Custom requests</b><span class="sm mut">Clients pay you to make a photo or video just for them.</span></span><button type="button" class="sw" role="switch" id="csw" aria-label="Custom requests" data-s="csw"><i></i></button></div>
 <label class="fld" for="f-cus" id="cusf">Custom request price, $<input id="f-cus" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="25"><span class="sm mut" data-sats="f-cus"></span></label>
 <p class="sm mut">You keep ${100 - FEE * 100}% of every sale after the ${FEE * 100}% platform fee. Payments are demo-only for now.</p></section>
 <p class="err" id="serr" role="alert"></p></form>
@@ -1682,7 +1682,7 @@ ${S.config.storage ? '' : '<p class="note">Photo and video uploads aren’t swit
       catch (x) { if (x.status === 401) return signedOut(x.message); $('#serr').textContent = x.message; }
       finally { if (S.pending > 0) S.pending--; d.saving = false; btn.disabled = false; }
       if (!ok) return;
-      toast(p0 ? 'Profile saved' : 'You’re live. Collectors can find you now.');
+      toast(p0 ? 'Profile saved' : 'You’re live. Clients can find you now.');
       hist.length = 0; show('cme');
     });
     return {};
@@ -1733,7 +1733,7 @@ ${pickerControls('ufile')}
         return `<div class="rq"><div class="top"><span class="th">${thumbOf(x.buyer)}</span><span class="t"><span class="a">${esc(nameOf(x.buyer))}</span><span class="b">Custom ${x.mt === 'video' ? 'video' : 'photo'}, ${fmtDT(x.at)}</span></span><span class="amt pos">+${usd(netUsd(x))}</span></div><p class="note">${esc(x.note)}</p>${dv ? `<div class="g3">${dv.media.map((m, i) => tileHtml(S.uid, 'dlv:' + x.id, m, i)).join('')}</div><span class="st-ok sm">Delivered ${esc(fmtDT(dv.at))}</span>` : x.buyer ? `<div class="row2"><button class="btn pri" data-act="deliver" data-id="${esc(x.id)}">Deliver</button><button class="btn sec" data-act="chat" data-pid="${esc(x.buyer)}">Message</button></div>` : '<p class="sm mut">This person deleted their account.</p>'}</div>`;
       };
       const p = S.profiles.get(S.uid);
-      paint(el, `<div class="hd bk"><button class="ib" data-act="back" aria-label="Back">${ic('back')}</button><h1>Custom requests</h1></div><div class="scr">${reqs.length ? `${todo.length ? `<div class="sec-t">To deliver</div>${todo.map(x => card(x, false)).join('')}` : ''}${done.length ? `<div class="sec-t">Delivered</div>${done.map(x => card(x, true)).join('')}` : ''}` : `<p class="mut pad">No requests yet. ${p && !p.customOn ? 'Turn on custom requests in Edit profile to start taking them.' : 'Collectors can request a custom from the Custom tab on your profile.'}</p>`}<div style="height:20px"></div></div>${navHtml('me')}`);
+      paint(el, `<div class="hd bk"><button class="ib" data-act="back" aria-label="Back">${ic('back')}</button><h1>Custom requests</h1></div><div class="scr">${reqs.length ? `${todo.length ? `<div class="sec-t">To deliver</div>${todo.map(x => card(x, false)).join('')}` : ''}${done.length ? `<div class="sec-t">Delivered</div>${done.map(x => card(x, true)).join('')}` : ''}` : `<p class="mut pad">No requests yet. ${p && !p.customOn ? 'Turn on custom requests in Edit profile to start taking them.' : 'Clients can request a custom from the Custom tab on your profile.'}</p>`}<div style="height:20px"></div></div>${navHtml('me')}`);
     };
     render();
     return {update: render, nav: 'me'};
@@ -1780,7 +1780,7 @@ ${pickerControls('ufile')}
         ? (ss.length ? ss.map(x => `<div class="li"><span class="th">${thumbOf(x.buyer)}</span><span class="t"><span class="a2"><b>${esc(nameOf(x.buyer))}</b> ${saleText(x)}</span><span class="b">${fmtDT(x.at)} · ${money(net(x.amount))}</span></span><span class="amt pos">+${usd(netUsd(x))}<small>${!x.buyer ? '' : x.kind === 'custom' && !myDelivered(x.id) ? `<button class="tl" data-act="deliver" data-id="${esc(x.id)}">Deliver</button>` : `<button class="tl" data-act="chat" data-pid="${esc(x.buyer)}">Say hi</button>`}</small></span></div>`).join('') : '<p class="mut pad">No sales yet. Post to premium, or switch on custom requests or paid messages in Edit profile.</p>')
         : (pays.length ? pays.map(x => `<div class="li"><span class="th ico">${ic('bank', 20)}</span><span class="t"><span class="a">Payout (demo)</span><span class="b">${fmtDT(x.at)}${x.usd != null ? ' · ' + money(x.amount) : ''}</span></span><span class="amt">−${x.usd != null ? usd(x.usd) : money(x.amount)}<small>Completed</small></span></div>`).join('') : '<p class="mut pad">No payouts yet.</p>');
       paint(el, `<div class="hd bk"><button class="ib" data-act="back" aria-label="Back">${ic('back')}</button><h1>Earnings</h1></div><div class="scr">
-<div class="card"><div><div class="lab">Available to withdraw</div><div class="big">${money(avail)}</div>${rate() && avail ? `<div class="sm mut">${approx(avail)} at today’s rate</div>` : ''}</div><div class="kv"><div><b>${usd(m)}</b><span>This month</span></div><div><b>${myCollectors().length}</b><span>Collectors</span></div><div><b>${usd(earnedUsd)}</b><span>All time</span></div></div>
+<div class="card"><div><div class="lab">Available to withdraw</div><div class="big">${money(avail)}</div>${rate() && avail ? `<div class="sm mut">${approx(avail)} at today’s rate</div>` : ''}</div><div class="kv"><div><b>${usd(m)}</b><span>This month</span></div><div><b>${myCollectors().length}</b><span>Clients</span></div><div><b>${usd(earnedUsd)}</b><span>All time</span></div></div>
 <button class="btn pri wide" data-act="withdraw"${avail > 0 && !busy ? '' : ' disabled'}>${arm ? 'Tap again to withdraw ' + money(avail) : 'Withdraw'}</button></div>
 <div class="rowb">${ic('bank')}<span>Demo payouts: no bitcoin is sent</span></div>
 <p class="fine pad16" style="margin-top:10px">Pinning you is free. You earn from premium subscriptions, paid messages and custom requests, and keep ${100 - FEE * 100}% after a ${FEE * 100}% platform fee. Sales are listed at their dollar price; you’re paid in bitcoin. Payments and payouts are demo-only for now.</p>

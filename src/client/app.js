@@ -522,13 +522,47 @@ export function start(root) {
     const sig = [VW.pid, VW.sc, VW.i, m.id || m.seed, m.url, list.length, cap].join('|');
     if (VW.sig === sig) return;
     VW.sig = sig;
-    VW.el.innerHTML = `<div class="bar"><button class="ib" data-act="vclose" aria-label="Close">${ic('close')}</button><span class="sm mut">${post && post.tier === 'premium' ? 'Premium · ' : ''}${VW.i + 1} of ${list.length}</span><span style="width:44px"></span></div><div class="md">${mediaHtml(m, {play: true})}<button class="tz l" data-act="vstep" data-d="-1" aria-label="Previous"></button><button class="tz r" data-act="vstep" data-d="1" aria-label="Next"></button></div>${cap ? `<p class="cap">${esc(cap)}</p>` : ''}`;
+    // Videos get a plain interface: tap to pause or play, a thin progress line you can drag, and a sound button.
+    const vid = m.t === 'video' && !!safeUrl(m.url), many = list.length > 1;
+    const steps = many ? '<button class="tz l" data-act="vstep" data-d="-1" aria-label="Previous"></button><button class="tz r" data-act="vstep" data-d="1" aria-label="Next"></button>' : '';
+    VW.el.classList.toggle('vid', vid); VW.el.classList.remove('paused');
+    VW.held = false; VW.t0 = performance.now();
+    VW.el.innerHTML = `<div class="bar"><button class="ib" data-act="vclose" aria-label="Close">${ic('close')}</button><span class="sm mut">${post && post.tier === 'premium' ? 'Premium' + (many ? ' · ' : '') : ''}${many ? `${VW.i + 1} of ${list.length}` : ''}</span>${vid ? `<button class="ib" data-act="vmute" aria-label="${S.muted ? 'Turn sound on' : 'Turn sound off'}">${ic(S.muted ? 'mute' : 'sound', 20)}</button>` : '<span style="width:44px"></span>'}</div><div class="md">${mediaHtml(m, {play: true})}${vid ? `<button class="vtap" data-act="vplay" aria-label="Pause"></button><span class="vpi" aria-hidden="true">${ic('play', 30)}</span><div class="vpr" aria-hidden="true"><i></i></div>` : ''}${steps}</div>${cap ? `<p class="cap">${esc(cap)}</p>` : ''}`;
     const v = VW.el.querySelector('video');
-    if (v) { v.controls = true; v.muted = S.muted; }
+    if (v) { v.controls = false; v.muted = S.muted; }
     adoptIn(VW.el.querySelector('.md'));
+    const pr = VW.el.querySelector('.vpr');
+    if (pr) pr.addEventListener('pointerdown', e => {
+      const seek = ev => { const x = VW && VW.el.querySelector('.md>video'), r = pr.getBoundingClientRect(); if (x && isFinite(x.duration) && r.width) x.currentTime = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)) * x.duration; };
+      seek(e);
+      try { pr.setPointerCapture(e.pointerId); } catch (err) {}
+      const end = () => { pr.removeEventListener('pointermove', seek); pr.removeEventListener('pointerup', end); pr.removeEventListener('pointercancel', end); };
+      pr.addEventListener('pointermove', seek); pr.addEventListener('pointerup', end); pr.addEventListener('pointercancel', end);
+    });
+    cancelAnimationFrame(VW.raf || 0);
+    VW.raf = vid ? requestAnimationFrame(vidTick) : 0;
     warmAround(list, VW.i);
   }
-  function closeViewer() { if (VW) { VW.el.remove(); VW = null; } }
+  // Keeps the progress line and the paused look in step with the video while it's on screen.
+  function vidTick() {
+    if (!VW) return;
+    VW.raf = 0;
+    const v = VW.el.querySelector('.md>video'), bar = VW.el.querySelector('.vpr i'), b = VW.el.querySelector('.vtap');
+    if (!v || !bar) return;
+    const d = v.duration;
+    bar.style.transform = `scaleX(${d > 0 && isFinite(d) ? Math.min(1, v.currentTime / d) : 0})`;
+    // A video that hasn't started yet isn't shown as paused straight away, so autoplay doesn't flash the play sign.
+    const paused = v.paused && (VW.held || performance.now() - VW.t0 > 700);
+    if (VW.el.classList.contains('paused') !== paused) { VW.el.classList.toggle('paused', paused); if (b) b.setAttribute('aria-label', paused ? 'Play' : 'Pause'); }
+    VW.raf = requestAnimationFrame(vidTick);
+  }
+  function closeViewer() {
+    if (!VW) return;
+    cancelAnimationFrame(VW.raf || 0);
+    const synced = VW.mut;
+    VW.el.remove(); VW = null;
+    if (synced && cur && cur.api.play) cur.api.play(); // the sound setting changed in here: bring the feed's button up to date
+  }
   function stepViewer(d) {
     if (!VW) return;
     const list = scopeList(VW.pid, VW.sc), n = VW.i + d;
@@ -757,6 +791,7 @@ ${p.bio ? `<p class="bio">${esc(p.bio)}</p>` : ''}${p.interests.length ? `<div c
   // full-screen viewer, with the next or previous item sliding in beside it. The feed itself steps by tapping only.
   // Up-and-down moves are left to scrolling.
   function swipeOn(t) {
+    if (t.closest && t.closest('.vpr')) return null; // dragging the progress line seeks instead
     const v = t.closest && t.closest('.vw .md');
     if (v && VW) {
       const L = scopeList(VW.pid, VW.sc);
@@ -1864,6 +1899,14 @@ ${pickerControls('ufile')}
     view: t => openViewer(t.dataset.pid, t.dataset.sc || 'public', +t.dataset.i || 0),
     vclose: () => closeViewer(),
     vstep: t => stepViewer(+t.dataset.d),
+    vplay: () => { const v = VW && VW.el.querySelector('.md>video'); if (!v) return; VW.held = true; if (v.paused) v.play().catch(() => {}); else v.pause(); },
+    vmute: t => {
+      S.muted = !S.muted;
+      const v = VW && VW.el.querySelector('.md>video');
+      if (VW) VW.mut = true;
+      if (v) { v.muted = S.muted; if (v.paused && !VW.held) v.play().catch(() => {}); }
+      t.innerHTML = ic(S.muted ? 'mute' : 'sound', 20); t.setAttribute('aria-label', S.muted ? 'Turn sound on' : 'Turn sound off');
+    },
     pdel: t => delPost(t.dataset.id),
     role: t => chooseRole(t.dataset.v),
     more: () => openMore(),

@@ -154,6 +154,13 @@ p{margin:0}
 .vw .md:last-child{margin-bottom:var(--sab)}
 .vw .md>img,.vw .md>video,.vw .md>svg{object-fit:contain}
 .vw .tz{top:0;bottom:70px}
+.vw .vtap{position:absolute;inset:0 0 44px;border:0;background:none;padding:0;touch-action:manipulation}
+.vw.vid .tz{bottom:44px;width:22%}
+.vw .vpi{position:absolute;left:50%;top:50%;width:72px;height:72px;margin:-36px 0 0 -36px;padding-left:4px;border-radius:50%;background:rgba(0,0,0,.45);color:#fff;display:flex;align-items:center;justify-content:center;opacity:0;transform:scale(.9);transition:opacity .15s,transform .15s;pointer-events:none}
+.vw.paused .vpi{opacity:1;transform:none}
+.vw .vpr{position:absolute;left:0;right:0;bottom:0;height:44px;cursor:pointer;touch-action:none}
+.vw .vpr::before,.vw .vpr i{content:'';position:absolute;left:16px;right:16px;bottom:18px;height:3px;border-radius:2px;background:rgba(255,255,255,.28)}
+.vw .vpr i{background:#fff;transform-origin:left;transform:scaleX(0)}
 .cap{flex:none;padding:12px 16px calc(18px + var(--sab));font-size:15px}
 .cov{position:relative;height:calc(300px + var(--sat));flex:none;background:var(--s3);overflow:hidden}
 .cov.c210{height:calc(210px + var(--sat))}

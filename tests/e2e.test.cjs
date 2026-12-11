@@ -495,8 +495,25 @@ async function signup(page, role, name, email) {
       await B.locator('.post .pgi[data-sc^="post:"]').first().click();
       await B.locator('.vw .bar', { hasText: 'Premium · 1 of 3' }).waitFor();
       await B.locator('.vw .cap', { hasText: 'Studio day' }).waitFor();
+      // The video has a plain interface: no browser controls; tap to pause and play, a progress line, a sound button.
+      await B.locator('.vw.vid .md > video').waitFor();
+      if (await B.locator('.vw video').evaluate(v => v.controls)) throw new Error('the viewer shows the browser’s video controls');
+      await B.locator('.vw .vpr').waitFor();
+      await B.waitForFunction(() => { const v = document.querySelector('.vw .md > video'); return v && !v.paused && v.currentTime > 0; });
+      await B.locator('.vw .vtap').click();
+      await B.locator('.vw.paused .vtap[aria-label="Play"]').waitFor();
+      if (!(await B.locator('.vw video').evaluate(v => v.paused))) throw new Error('tapping the video didn’t pause it');
+      await shot(B, '06b-video-paused');
+      await B.locator('.vw .vtap').click();
+      await B.waitForFunction(() => { const v = document.querySelector('.vw .md > video'); return v && !v.paused && !document.querySelector('.vw.paused'); });
+      const snd = await B.locator('.vw [data-act="vmute"]').getAttribute('aria-label');
+      await B.locator('.vw [data-act="vmute"]').click();
+      const snd2 = await B.locator('.vw [data-act="vmute"]').getAttribute('aria-label');
+      if (snd === snd2 || (await B.locator('.vw video').evaluate(v => v.muted)) !== (snd2 === 'Turn sound on')) throw new Error('the sound button didn’t switch the sound');
+      await B.locator('.vw [data-act="vmute"]').click();
       await B.locator('.vw .tz.r').click();
       await B.locator('.vw .bar', { hasText: '2 of 3' }).waitFor();
+      if (await B.locator('.vw.vid, .vw .vpr, .vw [data-act="vmute"]').count()) throw new Error('video controls showed on a photo');
       await B.locator('.vw [data-act="vclose"]').click();
     });
 

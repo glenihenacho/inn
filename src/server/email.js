@@ -12,7 +12,7 @@ export function emailConfigured() {
   return !!apiKey();
 }
 
-const FROM = () => process.env.EMAIL_FROM || 'innuendo.cc <onboarding@resend.dev>';
+const FROM = () => process.env.EMAIL_FROM || 'innuendo.cc <login@innuendo.cc>';
 const API = () => (process.env.RESEND_API_URL || 'https://api.resend.com').replace(/\/$/, '');
 
 export async function sendLoginCode(to, code) {

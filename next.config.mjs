@@ -3,6 +3,12 @@ const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   serverExternalPackages: ['pg'],
+  // The parent company's address only receives Stripe's events. Anything else goes to the app itself.
+  async redirects() {
+    const has = [{ type: 'host', value: 'pay.closedcaptions.vip' }];
+    const to = { has, destination: 'https://www.innuendo.cc', permanent: false };
+    return [{ source: '/', ...to }, { source: '/:path((?!webhook$).+)', ...to }];
+  },
   async headers() {
     return [
       {

@@ -104,6 +104,7 @@ const shot = (page, name) => page.screenshot({ path: path.join(SHOTS, name + '.p
       await c.locator('#fake-card').fill('decline');
       await c.waitForTimeout(300);
       await shot(c, 'stripe-3-checkout');
+      if (!(await c.getByText('Charged by Closed Captions').isVisible())) throw new Error('the card form doesn’t say who charges');
       await c.getByRole('button', { name: 'Pay $50' }).click();
       await c.locator('.err').filter({ hasText: 'declined' }).waitFor();
       await c.locator('#fake-card').fill('4242');

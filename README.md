@@ -35,7 +35,7 @@ Separate charges and transfers with Accounts v2. Providers are recipient account
 Setup (sandbox keys only; see `.env.example`):
 
 1. In a Stripe sandbox, turn on Connect and finish the platform profile. Set the platform's own payouts to manual, so its balance can cover transfers.
-2. Add three event destinations for `https://www.innuendo.cc/webhook` (not `innuendo.cc`, which redirects and Stripe doesn’t follow), all on API version `2026-12-16.endive`:
+2. Add three event destinations for `https://pay.closedcaptions.vip/webhook`, all on API version `2026-12-16.endive`:
    - Your account, snapshot: `payment_intent.succeeded`, `payment_intent.payment_failed`, `charge.refunded`, `charge.dispute.created`
    - Connected accounts, snapshot: `payout.failed`, `payout.paid`
    - Your account, thin: `v2.core.account.updated`, `v2.core.account[requirements].updated`, `v2.core.account[configuration.recipient].capability_status_updated`

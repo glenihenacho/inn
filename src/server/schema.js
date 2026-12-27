@@ -387,6 +387,85 @@ async function seedV6(c) {
   }
 }
 
+// V7: Stripe. Card payments have a dollar amount and no bitcoin amount, so amounts in sats become optional.
+// The three new tables keep plain ids instead of foreign keys: refunds, disputes and payouts can arrive after
+// an account is deleted.
+const V7 = `
+alter table purchases alter column amount_sats drop not null;
+alter table purchases add column if not exists refunded_at timestamptz;
+drop index if exists purchases_msg_once_idx;
+create unique index if not exists purchases_msg_once_idx on purchases (buyer_id, seller_id) where kind = 'msg' and refunded_at is null;
+alter table wallet_tx alter column amount_sats drop not null;
+alter table subscriptions alter column price_sats drop not null;
+
+create table if not exists stripe_users (
+  user_id text primary key,
+  customer_id text unique,
+  payment_method text,
+  account_id text unique,
+  ready boolean not null default false,
+  payouts_ready boolean not null default false,
+  fields jsonb not null default '[]',
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists payments (
+  id text primary key,
+  user_id text not null,
+  seller_id text,
+  kind text not null check (kind in ('premium','msg','custom','plan')),
+  period text,
+  note text not null default '',
+  media_type text not null default 'photo',
+  amount_cents int not null check (amount_cents > 0),
+  seller_cents int not null default 0,
+  lost_cents int not null default 0,
+  disputed boolean not null default false,
+  status text not null default 'pending' check (status in ('pending','failed','paid')),
+  error text,
+  renewal_key text unique,
+  payment_intent text unique,
+  charge_id text,
+  purchase_id text,
+  delivered_at timestamptz,
+  refund_due boolean not null default false,
+  transfer_cents int,
+  transfer_id text,
+  reversed_cents int not null default 0,
+  reversal_tries int not null default 0,
+  created_at timestamptz not null default now(),
+  paid_at timestamptz
+);
+create index if not exists payments_seller_idx on payments (seller_id) where status = 'paid';
+create index if not exists payments_user_idx on payments (user_id, created_at desc);
+
+create index if not exists payments_refund_due_idx on payments (id) where refund_due;
+create index if not exists payments_purchase_idx on payments (purchase_id);
+
+create table if not exists payouts (
+  id text primary key,
+  user_id text not null,
+  account_id text not null,
+  week date not null,
+  amount_cents int not null check (amount_cents > 0),
+  payout_id text unique,
+  status text not null default 'pending',
+  failure text,
+  created_at timestamptz not null default now(),
+  unique (account_id, week)
+);
+
+create table if not exists stripe_events (
+  id text primary key,
+  type text not null,
+  object_id text,
+  account_id text,
+  created_at timestamptz not null default now(),
+  done_at timestamptz
+);
+create index if not exists stripe_events_open_idx on stripe_events (created_at) where done_at is null;
+`;
+
 const MIGRATIONS = [
   { v: 1, sql: V1, seed: seedSamples },
   { v: 2, sql: V2 },
@@ -394,6 +473,7 @@ const MIGRATIONS = [
   { v: 4, sql: V4 },
   { v: 5, sql: V5 },
   { v: 6, sql: V6, seed: seedV6 },
+  { v: 7, sql: V7 },
 ];
 const LATEST = MIGRATIONS[MIGRATIONS.length - 1].v;
 

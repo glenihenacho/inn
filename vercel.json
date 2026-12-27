@@ -1,0 +1,7 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "schedules": {
+    "friday-payouts": { "schedule": "0 15 * * 5", "timezone": "America/New_York", "path": "/api/cron/payouts", "requestMethod": "GET" },
+    "daily-renewals": { "schedule": "0 9 * * *", "timezone": "America/New_York", "path": "/api/cron/renewals", "requestMethod": "GET" }
+  }
+}

@@ -4,6 +4,7 @@ import { BLOB_ACCESS, mediaUrls, storageConfigured } from './storage.js';
 import { FEE, PLANS } from './money.js';
 import { renewDue } from './subscriptions.js';
 import { btcUsd } from './btcprice.js';
+import { stripeOn, publishableKey } from './stripe.js';
 const FEED_LIMIT = 200;
 const POSTS_SHOWN = 30; // newest posts per profile sent to the app
 const THREAD_KEEP = 200;
@@ -57,13 +58,14 @@ export async function buildState(sessionUser) {
 
   // The app shows dollar prices with their bitcoin amount at this rate. It doesn't wait long for a refresh,
   // and never more than 2.5 s even with no stored rate (payments then stay paused in the app until one arrives).
-  const rateP = Promise.race([btcUsd({ waitMs: 300 }), new Promise((r) => setTimeout(r, 2500, null))]).catch(() => null);
-  const [blocksR, myColR, colMeR, buysR, salesR, msgsR, readsR, walletR, delivR, subsR, subscribersR] = await Promise.all([
+  const card = stripeOn();
+  const rateP = card ? null : Promise.race([btcUsd({ waitMs: 300 }), new Promise((r) => setTimeout(r, 2500, null))]).catch(() => null);
+  const [blocksR, myColR, colMeR, buysR, salesR, msgsR, readsR, walletR, delivR, subsR, subscribersR, payUserR, payoutsR, sentR] = await Promise.all([
     q('select blocker_id, blocked_id from blocks where blocker_id = $1 or blocked_id = $1', [uid]),
     q('select profile_id, created_at from collects where collector_id = $1', [uid]),
     q('select collector_id, created_at from collects where profile_id = $1', [uid]),
-    q('select id, seller_id, kind, amount_sats, usd_cents, note, media_type, renewal, created_at from purchases where buyer_id = $1 order by created_at', [uid]),
-    q('select id, buyer_id, kind, amount_sats, usd_cents, note, media_type, renewal, created_at from purchases where seller_id = $1 order by created_at', [uid]),
+    q('select id, seller_id, kind, amount_sats, usd_cents, note, media_type, renewal, created_at, refunded_at from purchases where buyer_id = $1 order by created_at', [uid]),
+    q('select id, buyer_id, kind, amount_sats, usd_cents, note, media_type, renewal, created_at, refunded_at from purchases where seller_id = $1 order by created_at', [uid]),
     q(
       `select id, sender_id, recipient_id, body, created_at from messages
         where sender_id = $1 or recipient_id = $1 order by id desc limit 4000`,
@@ -82,6 +84,9 @@ export async function buildState(sessionUser) {
       `select count(*)::int as n from subscriptions where creator_id = $1 and kind = 'premium' and current_period_end > now()`,
       [uid]
     ),
+    card ? q('select account_id, ready, payouts_ready, fields from stripe_users where user_id = $1', [uid]) : { rows: [] },
+    card ? q('select amount_cents, status, failure, created_at from payouts where user_id = $1 order by created_at desc limit 100', [uid]) : { rows: [] },
+    card ? q(`select purchase_id, seller_cents, lost_cents, transfer_id, disputed from payments where seller_id = $1 and status = 'paid' and purchase_id is not null`, [uid]) : { rows: [] },
   ]);
 
   const iBlocked = new Set();
@@ -112,7 +117,8 @@ export async function buildState(sessionUser) {
   const profR = await q(
     `select p.user_id, p.name, p.age, p.city, p.bio, p.interests, p.premium_price, p.msg_price, p.custom_on, p.custom_price,
             p.available_since, p.available_until, p.pos_x, p.pos_y, p.hidden_at, p.created_at, p.updated_at, u.is_sample,
-            exists(select 1 from subscriptions s where s.user_id = p.user_id and s.kind = 'plan' and s.current_period_end > now()) as plan_active
+            exists(select 1 from subscriptions s where s.user_id = p.user_id and s.kind = 'plan' and s.current_period_end > now()) as plan_active,
+            exists(select 1 from stripe_users x where x.user_id = p.user_id and x.ready) as payable
        from profiles p join users u on u.id = p.user_id
       where u.banned_at is null
         and (p.user_id = $1 or p.hidden_at is null)
@@ -239,6 +245,7 @@ export async function buildState(sessionUser) {
     availableSince: ms(p.available_since),
     availableUntil: paid ? ms(p.available_until) : 0,
     sample: !!p.is_sample,
+    payable: !card || !!p.payable,
     pos: { x: Number(p.pos_x), y: Number(p.pos_y) },
     // Extra places are shown to others only while the person is available; the owner always sees theirs.
     places: p.user_id === uid || available ? placesBy.get(p.user_id) || [] : [],
@@ -262,6 +269,7 @@ export async function buildState(sessionUser) {
     if (d.seller_id === uid) delivBy[d.purchase_id] = { ...item, buyer: d.buyer_id };
   }
 
+  const sentBy = new Map(sentR.rows.map((r) => [r.purchase_id, r]));
   const buys = buysR.rows.map((b) => ({
     id: b.id,
     kind: b.kind,
@@ -272,6 +280,7 @@ export async function buildState(sessionUser) {
     note: b.note || '',
     mt: b.media_type,
     renewal: !!b.renewal,
+    refunded: !!b.refunded_at,
   }));
   const sales = salesR.rows.map((s) => ({
     id: s.id,
@@ -283,6 +292,9 @@ export async function buildState(sessionUser) {
     note: s.note || '',
     mt: s.media_type,
     renewal: !!s.renewal,
+    refunded: !!s.refunded_at,
+    // Card sales only: the provider's share in cents, and whether it has been sent to them yet.
+    card: sentBy.has(s.id) ? { cents: sentBy.get(s.id).seller_cents - sentBy.get(s.id).lost_cents, sent: !!sentBy.get(s.id).transfer_id, disputed: sentBy.get(s.id).disputed } : null,
   }));
 
   const pair = (rows, key) => rows.filter((r) => visible(r[key])).map((r) => [r[key], ms(r.created_at)]);
@@ -350,6 +362,15 @@ export async function buildState(sessionUser) {
     prefs: { role: user.role || null, seenAlertsAt: ms(user.seen_alerts_at), readAt },
     wallet: { balance: sats(user.balance_sats), topups: topups.reverse(), payouts: payouts.reverse(), plans: plans.reverse() },
     subs,
+    payout: card
+      ? {
+          started: !!(payUserR.rows[0] && payUserR.rows[0].account_id),
+          ready: !!(payUserR.rows[0] && payUserR.rows[0].ready),
+          bank: !!(payUserR.rows[0] && payUserR.rows[0].payouts_ready),
+          fields: payUserR.rows[0] ? payUserR.rows[0].fields : [],
+          list: payoutsR.rows.map((r) => ({ at: ms(r.created_at), cents: r.amount_cents, status: r.status, failure: r.failure || '' })),
+        }
+      : null,
     subscribers: subscribersR.rows[0] ? subscribersR.rows[0].n : 0,
     profiles,
     myCollects: myColR.rows.filter((r) => visible(r.profile_id)).map((r) => [r.profile_id, ms(r.created_at)]),
@@ -365,7 +386,8 @@ export async function buildState(sessionUser) {
       storage: storageConfigured(),
       blobAccess: BLOB_ACCESS,
       fee: FEE,
-      currency: 'BTC', // prices are in USD; payments, balances and earnings are in bitcoin
+      stripe: card ? publishableKey() : null, // set when payments are by card instead of the demo wallet
+      currency: card ? 'USD' : 'BTC', // prices are in USD; payments, balances and earnings are in bitcoin
       btcUsd: rate ? { usd: rate.usd, at: rate.at } : null,
       plans: Object.fromEntries(Object.entries(PLANS).map(([k, v]) => [k, { usd: v.usdCents / 100 }])),
     },

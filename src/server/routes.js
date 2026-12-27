@@ -16,8 +16,12 @@ import { rateLimit } from './ratelimit.js';
 import { handleUploadRequest, uploadRule, inspectUpload, deleteBlobs, mediaUrls, storageConfigured, BLOB_ACCESS } from './storage.js';
 import { buildState } from './state.js';
 import { text, oneLine, int, bool, id, oneOf, normEmail } from './validate.js';
-import { PRICE_MIN, PRICE_MAX, CUSTOM_MAX, CUSTOM_DEFAULT, TOPUP_MIN, WALLET_CAP, btc, usd, usdToSats, satsToUsdCents } from './money.js';
-import { planQuote, subscribePlan, subscribePremium, setAutoRenew, hasActivePlan, sweepRenewals, chargeFor, priceUnavailable } from './subscriptions.js';
+import { PLANS, PRICE_MIN, PRICE_MAX, CUSTOM_MAX, CUSTOM_DEFAULT, TOPUP_MIN, WALLET_CAP, btc, usd, usdToSats, satsToUsdCents } from './money.js';
+import { planQuote, subscribePlan, subscribePremium, startOnCard, setAutoRenew, hasActivePlan, sweepRenewals, chargeFor, priceUnavailable } from './subscriptions.js';
+import { stripeOn } from './stripe.js';
+import { startPayment, confirmPayment, closeStripeUser } from './payments.js';
+import { startOnboarding, submitOnboarding } from './connect.js';
+import { retryEvents } from './webhooks.js';
 import { btcUsd } from './btcprice.js';
 
 const MAX_MEDIA = 12; // background photos and videos on a profile
@@ -63,7 +67,7 @@ async function canMessage(uid, oid) {
        exists(select 1 from messages where sender_id = $1 and recipient_id = $2) as i_wrote,
        (select msg_price from profiles where user_id = $2) as msg_price,
        (select hidden_at is not null from profiles where user_id = $2) as hidden,
-       exists(select 1 from purchases where buyer_id = $1 and seller_id = $2 and kind = 'msg') as unlocked,
+       exists(select 1 from purchases where buyer_id = $1 and seller_id = $2 and kind = 'msg' and refunded_at is null) as unlocked,
        exists(select 1 from collects where collector_id = $2 and profile_id = $1) as they_collected,
        exists(select 1 from purchases where buyer_id = $2 and seller_id = $1) as they_bought,
        exists(select 1 from blocks where (blocker_id = $1 and blocked_id = $2) or (blocker_id = $2 and blocked_id = $1)) as blocked`,
@@ -234,6 +238,7 @@ route('POST', 'account/delete', async (req, _p, body) => {
   const { user } = await requireUser(req);
   if (body.confirm !== 'DELETE') throw bad('Type DELETE to confirm.');
   const files = await q('select pathname from media where owner_id = $1 and pathname is not null', [user.id]);
+  if (stripeOn()) await closeStripeUser(user.id).catch((e) => console.error('[stripe] closing account', user.id, e && e.message));
   await q('delete from users where id = $1', [user.id]);
   await deleteBlobs(files.rows.map((x) => x.pathname));
   return json({ ok: true }, 200, { 'set-cookie': clearCookieHeader(req) });
@@ -508,9 +513,14 @@ route('POST', 'collect', async (req, _p, body) => {
 
 // Money (demo): prices in USD cents, payments and balances in satoshis --------------------------------------
 
+const demoOnly = () => {
+  if (stripeOn()) throw bad('The demo wallet is closed. Payments are made by card.', 'demo_closed');
+};
+
 // Adds bitcoin to the demo wallet: `usd` (whole cents, bought at the live rate) or an exact `amount` in sats.
 route('POST', 'wallet/topup', async (req, _p, body) => {
   const { user } = await requireUser(req);
+  demoOnly();
   await rateLimit(`topup:${user.id}`, 40, 3600);
   let amount;
   let cents = null;
@@ -565,6 +575,14 @@ route('POST', 'purchases', async (req, _p, body) => {
   if (Number(body.price) !== price) {
     throw new HttpError(409, 'price_changed', `The price is now ${usd(price)}. Check it and try again.`, { state: await buildState(user) });
   }
+  if (stripeOn()) {
+    if (kind === 'premium') return withState(user, await startOnCard(user, 'premium', { creatorId: body.pid, cents: price }));
+    if (kind === 'msg') {
+      const ex = await q(`select 1 from purchases where buyer_id = $1 and seller_id = $2 and kind = 'msg' and refunded_at is null`, [user.id, body.pid]);
+      if (ex.rows.length) return withState(user, { already: true });
+    }
+    return withState(user, { already: false, pay: await startPayment(user, { kind, sellerId: body.pid, cents: price, note, mt }) });
+  }
   const rate = await btcUsd(); // read before the transaction, so no network call happens while rows are locked
   let result;
   try {
@@ -602,6 +620,7 @@ route('POST', 'purchases', async (req, _p, body) => {
 
 route('POST', 'wallet/payout', async (req) => {
   const { user } = await requireUser(req);
+  demoOnly();
   await rateLimit(`payout:${user.id}`, 20, 3600);
   const rate = await btcUsd({ waitMs: 300 }); // only to record what the payout was worth in dollars
   await tx(async (c) => {
@@ -624,6 +643,29 @@ route('POST', 'wallet/payout', async (req) => {
   return withState(user);
 });
 
+// Card payments and provider payouts (Stripe) ---------------------------------------------------------
+
+route('POST', 'payments/confirm', async (req, _p, body) => {
+  const { user } = await requireUser(req);
+  await rateLimit(`confirm:${user.id}`, 120, 3600);
+  return withState(user, await confirmPayment(user, id(body.paymentId, 'payment')));
+});
+
+route('POST', 'payouts/setup', async (req) => {
+  const { user } = await requireUser(req);
+  await rateLimit(`onboard:${user.id}`, 40, 3600);
+  await startOnboarding(user);
+  return withState(user);
+});
+
+route('POST', 'payouts/submit', async (req, _p, body) => {
+  const { user } = await requireUser(req);
+  await rateLimit(`onboard:${user.id}`, 40, 3600);
+  const values = body.values && typeof body.values === 'object' ? body.values : {};
+  await submitOnboarding(user, values, { ip: clientIp(req), userAgent: (req.headers.get('user-agent') || '').slice(0, 300) });
+  return withState(user);
+});
+
 // Subscriptions ------------------------------------------------------------------------------------
 
 // Public, so the price can be shown before sign-in. Rate-limited per IP.
@@ -636,6 +678,7 @@ route('POST', 'plan', async (req, _p, body) => {
   const { user } = await requireUser(req);
   await rateLimit(`plan:${user.id}`, 30, 3600);
   const period = oneOf(body.period, ['week', 'month'], 'Choose weekly or monthly.');
+  if (stripeOn()) return withState(user, await startOnCard(user, 'plan', { period, cents: PLANS[period].usdCents }));
   const r = await subscribePlan(user, period, body.price);
   return withState(user, { charged: r.charged });
 });
@@ -670,13 +713,15 @@ route('POST', 'deliveries', async (req, _p, body) => {
   const purchaseId = id(body.purchaseId, 'request');
   const note = oneLine(body.note, 140, { label: 'Note' });
   await tx(async (c) => {
-    const r = await c.query(`select id, buyer_id from purchases where id = $1 and seller_id = $2 and kind = 'custom' for update`, [purchaseId, user.id]);
+    const r = await c.query(`select id, buyer_id, refunded_at from purchases where id = $1 and seller_id = $2 and kind = 'custom' for update`, [purchaseId, user.id]);
     if (!r.rows.length) throw new HttpError(404, 'not_found', 'Request not found.');
+    if (r.rows[0].refunded_at) throw bad('This request was refunded.', 'refunded');
     if (!r.rows[0].buyer_id) throw bad('The person who asked for this has deleted their account.');
     const d = await c.query('select 1 from deliveries where purchase_id = $1', [purchaseId]);
     if (d.rows.length) throw new HttpError(409, 'already_delivered', 'You already delivered this request.');
     const items = await claimItems(c, user.id, body.items, MAX_DELIVERY);
     await c.query('insert into deliveries (purchase_id, seller_id, buyer_id, note) values ($1, $2, $3, $4)', [purchaseId, user.id, r.rows[0].buyer_id, note]);
+    await c.query('update payments set delivered_at = now() where purchase_id = $1', [purchaseId]);
     let pos = 0;
     for (const it of items) {
       if (it.id) {
@@ -823,6 +868,13 @@ function errorResponse(e) {
   return json({ error: { code: 'server_error', message: 'Something went wrong on our side. Try again.' } }, 500);
 }
 
+let lastEvents = 0;
+function sweepEvents() {
+  if (Date.now() - lastEvents < 60e3) return;
+  lastEvents = Date.now();
+  background(retryEvents(), 'stripe event retries');
+}
+
 export async function dispatch(req, ctx) {
   try {
     const params = (ctx && ctx.params && (await ctx.params)) || {};
@@ -847,6 +899,7 @@ export async function dispatch(req, ctx) {
     if (hasDatabase()) {
       await ensureSchema();
       sweepRenewals();
+      if (stripeOn()) sweepEvents();
     }
     return await match.fn(req, args, body);
   } catch (e) {

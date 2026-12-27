@@ -6,6 +6,8 @@ Full-screen profiles, one person at a time. Clients browse, pin people (free), s
 
 **Payments are demo-only.** Wallet top-ups, subscriptions, earnings and payouts are simulated; no bitcoin moves. Subscriptions renew automatically from the wallet (`src/server/subscriptions.js`).
 
+**Card payments (Stripe, sandbox).** With the Stripe keys set, the demo wallet is replaced by card payments. See [Stripe](#stripe).
+
 ## Stack
 
 - Next.js 16 (App Router) on Vercel, Node 22
@@ -21,6 +23,25 @@ Full-screen profiles, one person at a time. Clients browse, pin people (free), s
 4. Redeploy.
 
 Optional env var `BLOB_ACCESS=public` if you use a public Blob store instead.
+
+## Stripe
+
+Separate charges and transfers with Accounts v2. Providers are recipient accounts with no Stripe Dashboard, and set up payouts in the app.
+
+- Clients pay for custom requests, subscriptions and message unlocks. Providers pay for the promotion subscription (premium account).
+- Every Friday at 3 PM New York time, `/api/cron/payouts` transfers 80% of each cleared sale and pays every provider's balance to their bank. Custom requests are included once delivered. `/api/cron/renewals` runs daily.
+- Refund from the Stripe Dashboard. Refunds and disputes take the provider's share back with a transfer reversal, or from the next Friday run if their balance is too low.
+
+Setup (sandbox keys only; see `.env.example`):
+
+1. In a Stripe sandbox, turn on Connect and finish the platform profile. Set the platform's own payouts to manual, so its balance can cover transfers.
+2. Add three event destinations for `https://<site>/webhook`, all on API version `2026-12-16.endive`:
+   - Your account, snapshot: `payment_intent.succeeded`, `payment_intent.payment_failed`, `charge.refunded`, `charge.dispute.created`
+   - Connected accounts, snapshot: `payout.failed`, `payout.paid`
+   - Your account, thin: `v2.core.account.updated`, `v2.core.account[requirements].updated`, `v2.core.account[configuration.recipient].capability_status_updated`
+3. Set `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY`, `STRIPE_WEBHOOK_SECRET` (the three signing secrets, comma-separated) and `CRON_SECRET`, then redeploy.
+
+Code: `src/server/stripe.js` (client), `connect.js` (accounts), `payments.js` (charges, renewals, refunds, Friday run), `webhooks.js`; `src/client/card.js`.
 
 ## Deploying
 
@@ -41,4 +62,11 @@ NEXT_PUBLIC_VERCEL_BLOB_API_URL=http://127.0.0.1:4555/api/blob npx next build
 DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/collect_test BLOB_READ_WRITE_TOKEN=vercel_blob_rw_localstore_secret123 VERCEL_BLOB_API_URL=http://127.0.0.1:4555/api/blob BLOB_TEST_CDN_ORIGIN=http://127.0.0.1:4555 ADMIN_EMAILS=admin@example.test npx next start -p 3100
 BASE=http://127.0.0.1:3100 VERCEL_BLOB_API_URL=http://127.0.0.1:4555/api/blob node tests/api.test.mjs
 BASE=http://127.0.0.1:3100 node tests/e2e.test.cjs
+```
+
+The Stripe tests also need `node tests/mock-stripe.mjs` and a server started with the variables listed at the top of `tests/stripe.test.mjs`:
+
+```bash
+BASE=http://127.0.0.1:3100 node tests/stripe.test.mjs
+BASE=http://127.0.0.1:3100 node tests/stripe-ui.test.cjs
 ```

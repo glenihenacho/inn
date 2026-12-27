@@ -410,3 +410,8 @@ p{margin:0}
    (the feed steps by tap only): the page keeps vertical scrolling and pinch zoom, and leaves sideways moves to the app. */
 .cov,.vw .md{touch-action:pan-y pinch-zoom;-webkit-user-select:none;user-select:none}
 .vw .md{overflow:hidden}
+
+/* card form, and sheets taller than the screen */
+.sheet>*{flex-shrink:0}
+.pel{min-height:120px;display:flex;flex-direction:column;justify-content:center}
+.pel>div:last-child{width:100%}

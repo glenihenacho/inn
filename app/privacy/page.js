@@ -1,6 +1,9 @@
+import { stripeOn } from '../../src/server/stripe.js';
+
 export const metadata = { title: 'Privacy Policy · innuendo.cc' };
 
 export default function Privacy() {
+  const card = stripeOn(); // read when the site is built, so redeploy after adding the keys
   return (
     <div className="doc">
       <main>
@@ -17,7 +20,8 @@ export default function Privacy() {
           <li><b>Account:</b> your name and email address. You sign in with one-time codes we email you, so there’s no password to store. Codes are kept only in scrambled (hashed) form and expire after 10 minutes.</li>
           <li><b>Profile:</b> if you set one up, your display name, age, city, bio, interests, prices, the places you add for Available, your profile photo, and your background photos and videos.</li>
           <li><b>Posts:</b> the text, photos and videos you post, and whether each post is public or premium.</li>
-          <li><b>Activity:</b> who you pin, your demo purchases, top-ups and payouts, custom requests and deliveries, messages, blocks and reports.</li>
+          <li><b>Activity:</b> who you pin, your {card ? 'purchases and payouts' : 'demo purchases, top-ups and payouts'}, custom requests and deliveries, messages, blocks and reports.</li>
+          {card && <li><b>Payments:</b> Stripe handles card payments and provider payouts. Card and bank numbers go straight to Stripe. Identity details that providers enter for payouts pass through to Stripe, and we don’t keep them. See <a href="https://stripe.com/privacy">Stripe’s Privacy Policy</a>.</li>}
           <li><b>Security data:</b> your IP address is used briefly to limit sign-in and sign-up attempts.</li>
         </ul>
 
@@ -35,13 +39,13 @@ export default function Privacy() {
         <p>Photos you upload are re-saved in your browser before upload, which removes the location and camera details phones attach to them. Videos are uploaded as they are, so they may still contain that information. Map pins in innuendo.cc are illustrative and never show where anyone really is. innuendo.cc never reads your device’s location. Places you add for Available are names you type, and other people see them only while you’re available. You can remove them at any time.</p>
 
         <h2>Cookies</h2>
-        <p>innuendo.cc uses one essential cookie to keep you signed in. There are no advertising or tracking cookies.</p>
+        <p>innuendo.cc uses one essential cookie to keep you signed in. {card && 'Stripe sets its own cookies on the card form to prevent fraud. '}There are no advertising or tracking cookies.</p>
 
         <h2>Where your data lives</h2>
         <p>innuendo.cc runs on Vercel. Account and activity data is kept in a Postgres database provided through Vercel, photos and videos are kept in Vercel Blob storage, and sign-in emails are sent through Resend.</p>
 
         <h2>Deleting your data</h2>
-        <p>Delete your account any time from Me → Options → Account. This permanently removes your profile, photos, videos, posts, messages and pins. Records of demo purchases between you and another member stay in that member’s history without your name.</p>
+        <p>Delete your account any time from Me → Options → Account. This permanently removes your profile, photos, videos, posts, messages and pins. Records of {card ? '' : 'demo '}purchases between you and another member stay in that member’s history without your name.{card && ' Payment records are kept for refunds, disputes and payouts still owed.'}</p>
 
         <h2>Age</h2>
         <p>innuendo.cc is only for adults 18 and older. We remove accounts we learn belong to anyone younger.</p>

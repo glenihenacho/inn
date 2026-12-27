@@ -43,10 +43,10 @@ class Client {
 }
 
 let evn = 0;
-async function webhook(type, object, { account, secret = 'whsec_a', thin = false, id = `evt_${run}_${++evn}` } = {}) {
+async function webhook(type, object, { account, secret = 'whsec_a', thin = false, livemode = false, id = `evt_${run}_${++evn}` } = {}) {
   const payload = JSON.stringify(thin
-    ? { id, object: 'v2.core.event', type, created: new Date().toISOString(), livemode: false, related_object: { id: object.id, type: 'v2.core.account', url: `/v2/core/accounts/${object.id}` } }
-    : { id, object: 'event', type, account, api_version: '2026-12-16.endive', data: { object } });
+    ? { id, object: 'v2.core.event', type, created: new Date().toISOString(), livemode, related_object: { id: object.id, type: 'v2.core.account', url: `/v2/core/accounts/${object.id}` } }
+    : { id, object: 'event', type, livemode, account, api_version: '2026-12-16.endive', data: { object } });
   const header = signer.webhooks.generateTestHeaderString({ payload, secret });
   const res = await fetch(BASE + '/webhook', { method: 'POST', headers: { 'stripe-signature': header }, body: payload });
   for (let i = 0; res.status === 200 && i < 40; i++) {
@@ -89,7 +89,7 @@ async function main() {
   eq('responsibilities', create.body.defaults.responsibilities, { fees_collector: 'application', losses_collector: 'application' });
   eq('only the recipient configuration', create.body.configuration, { recipient: { capabilities: { stripe_balance: { stripe_transfers: { requested: true } } } } });
   eq('pinned API version', create.version, '2026-12-16.endive');
-  eq('website is where the sales happen', create.body.defaults.profile.business_url, 'https://innuendo.cc');
+  eq('website is where the sales happen', create.body.defaults.profile.business_url, 'https://closedcaptions.vip');
   check('no v1 type, idempotent', !('type' in create.body) && !!create.key);
   const acct = (await one('select account_id from stripe_users where user_id = $1', [seller.id])).account_id;
   const sched = (await calls('/v1/balance_settings')).at(-1);
@@ -218,6 +218,8 @@ async function main() {
   await b2.refresh();
   eq('a declined renewal ends it', [b2.state.subs[0].active, b2.state.subs[0].reason], [false, 'card_failed']);
   await mock('/__set', { card: 'ok' });
+
+  eq('live events are refused with test keys', [(await webhook('charge.refunded', { id: 'ch_x' }, { livemode: true })).status, (await webhook('v2.core.account.updated', { id: 'acct_x' }, { thin: true, livemode: true })).status], [400, 400]);
 
   // --- refund when there is nobody left to deliver to
   r = await b2.post('purchases', { pid: seller.id, kind: 'custom', price: 5000, note: 'One more photo', mt: 'photo' });

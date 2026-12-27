@@ -4,6 +4,7 @@ import { newId } from './auth.js';
 import { PLANS, PREMIUM_INTERVAL, usdToSats, quoteOk, btc, usd } from './money.js';
 import { btcUsd } from './btcprice.js';
 import { stripeOn } from './stripe.js';
+import { paymentsOpen } from './golive.js';
 import { startPayment, chargeRenewal } from './payments.js';
 
 // Two kinds of subscription, both priced in USD, paid from the demo wallet in sats at the live BTC rate
@@ -252,7 +253,7 @@ export async function renewDue({ userId = null, limit = 25 } = {}) {
       order by current_period_end limit $1`,
     userId ? [limit, userId] : [limit]
   );
-  if (!due.rows.length) return 0;
+  if (!due.rows.length || !(await paymentsOpen())) return 0;
   // Renewals may use a rate up to 6 hours old if every price source is down, and don't wait long for a refresh.
   const card = stripeOn();
   const rate = card ? null : await btcUsd({ maxStaleMs: 6 * 3600e3, waitMs: 1500 });

@@ -1,6 +1,6 @@
 import { q } from './db.js';
 import { background } from './http.js';
-import { stripe } from './stripe.js';
+import { stripe, stripeMode } from './stripe.js';
 import { refreshAccount } from './connect.js';
 import { settle, moneyBack, refreshPayout, sendRefunds } from './payments.js';
 
@@ -18,7 +18,8 @@ export function verify(raw, signature) {
   }
   for (const secret of secrets()) {
     try {
-      return thin ? stripe().parseEventNotification(raw, signature, secret) : stripe().webhooks.constructEvent(raw, signature, secret);
+      const event = thin ? stripe().parseEventNotification(raw, signature, secret) : stripe().webhooks.constructEvent(raw, signature, secret);
+      return !!event.livemode === (stripeMode() === 'live') ? event : null;
     } catch (e) {
       // signed with another secret, or not by Stripe
     }

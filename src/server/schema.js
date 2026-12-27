@@ -1,4 +1,5 @@
 import { tx } from './db.js';
+import { goLive } from './golive.js';
 
 const V1 = `
 create table if not exists users (
@@ -493,20 +494,25 @@ export function ensureSchema() {
 async function migrate() {
   await tx(async (c) => {
     await c.query('select pg_advisory_xact_lock(730114)');
-    await c.query('create table if not exists app_meta (key text primary key, value text not null)');
-    const r = await c.query(`select value from app_meta where key = 'schema_version'`);
-    let v = r.rows.length ? parseInt(r.rows[0].value, 10) || 0 : 0;
-    if (v >= LATEST) return;
-    for (const m of MIGRATIONS) {
-      if (m.v <= v) continue;
-      await c.query(m.sql);
-      if (m.seed) await m.seed(c);
-      v = m.v;
-    }
-    await c.query(
-      `insert into app_meta (key, value) values ('schema_version', $1)
-       on conflict (key) do update set value = excluded.value`,
-      [String(v)]
-    );
+    await upgrade(c);
+    await goLive(c);
   });
+}
+
+async function upgrade(c) {
+  await c.query('create table if not exists app_meta (key text primary key, value text not null)');
+  const r = await c.query(`select value from app_meta where key = 'schema_version'`);
+  let v = r.rows.length ? parseInt(r.rows[0].value, 10) || 0 : 0;
+  if (v >= LATEST) return;
+  for (const m of MIGRATIONS) {
+    if (m.v <= v) continue;
+    await c.query(m.sql);
+    if (m.seed) await m.seed(c);
+    v = m.v;
+  }
+  await c.query(
+    `insert into app_meta (key, value) values ('schema_version', $1)
+     on conflict (key) do update set value = excluded.value`,
+    [String(v)]
+  );
 }

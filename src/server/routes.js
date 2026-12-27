@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { q, tx, hasDatabase } from './db.js';
 import { sendLoginCode, emailConfigured } from './email.js';
+import { isMember } from './membership.js';
 import { ensureSchema } from './schema.js';
 import { HttpError, bad, json, readJson, checkOrigin, clientIp, background } from './http.js';
 import {
@@ -166,8 +167,11 @@ route('GET', 'thread', async (req, params) => {
 
 const CODE_TTL_MIN = 10;
 const MAX_CODE_TRIES = 5;
+const CODE_REPLY_MS = 1500;
 const codeHash = (email, code) => crypto.createHash('sha256').update(`${email}:${code}`).digest('hex');
 
+// Only members get a code: approved applicants with a verified identity. Everyone else gets the same reply, after about
+// the same wait, and a stored code that nothing matches, so this never reveals who is a member.
 route('POST', 'auth/request-code', async (req, _p, body) => {
   const ip = clientIp(req);
   const email = normEmail(body.email);
@@ -175,21 +179,32 @@ route('POST', 'auth/request-code', async (req, _p, body) => {
   await rateLimit(`code:${email}`, 5, 900, 'Too many codes requested for this email. Wait 15 minutes and try again.');
   const recent = await q(`select 1 from login_codes where email = $1 and created_at > now() - interval '30 seconds'`, [email]);
   if (recent.rows.length) throw new HttpError(429, 'rate_limited', 'We just sent a code. Wait 30 seconds before asking for another.');
+  const wait = new Promise((done) => setTimeout(done, CODE_REPLY_MS));
+  try {
+    await sendCode(email);
+  } finally {
+    await wait;
+  }
+  return json({ ok: true });
+});
+
+async function sendCode(email) {
+  const member = await isMember(email);
   const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
   await q(
     `insert into login_codes (email, code_hash, expires_at, attempts, created_at)
      values ($1, $2, now() + make_interval(mins => $3::int), 0, now())
      on conflict (email) do update set code_hash = excluded.code_hash, expires_at = excluded.expires_at, attempts = 0, created_at = now()`,
-    [email, codeHash(email, code), CODE_TTL_MIN]
+    [email, member ? codeHash(email, code) : crypto.randomBytes(32).toString('hex'), CODE_TTL_MIN]
   );
+  if (!member) return;
   try {
     await sendLoginCode(email, code);
   } catch (e) {
     await q('delete from login_codes where email = $1', [email]);
     throw e;
   }
-  return json({ ok: true });
-});
+}
 
 route('POST', 'auth/verify', async (req, _p, body) => {
   const ip = clientIp(req);

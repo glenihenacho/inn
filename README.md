@@ -13,7 +13,15 @@ Full-screen profiles, one person at a time. Clients browse, pin people (free), s
 - Next.js 16 (App Router) on Vercel, Node 22
 - Postgres (Neon via the Vercel Marketplace) with `pg`; the schema is created automatically on first request and six sample profiles are seeded
 - Vercel Blob (private store) for photos and videos: browsers upload directly with presigned URLs; media is served with short-lived signed URLs
-- Email one-time-code sign-in sent with Resend (`RESEND_API_KEY`, optional `EMAIL_FROM`), HttpOnly session cookies, rate limits, report/block, moderator tools
+- Email one-time-code sign-in sent with Resend (`RESEND_API_KEY`, optional `EMAIL_FROM`), for members only (see [Who can sign in](#who-can-sign-in)), HttpOnly session cookies, rate limits, report/block, moderator tools
+
+## Who can sign in
+
+Only approved closedcaptions.vip applicants whose identity Stripe has verified, using the email on their application. That includes moderators (`ADMIN_EMAILS`) and accounts made before this rule.
+
+Before sending a code, `src/server/membership.js` asks `https://www.closedcaptions.vip/api/member`. Vercel signs that request for this project (OIDC), so there's no key to set up. Keep **Settings → Security → Secure Backend Access with OIDC Federation** on. If the check can't be made, nobody gets a code. Everyone else sees the same reply as a member, so the sign-in page never reveals who is one.
+
+closedcaptions.vip only answers production, so nobody can sign in on preview deployments. Membership is checked when a code is requested, not on every visit: someone already signed in stays signed in until they sign out or their session runs out.
 
 ## Setup on Vercel
 
@@ -61,7 +69,7 @@ With local Postgres and the mock Blob server (`node tests/mock-blob.mjs`):
 
 ```bash
 NEXT_PUBLIC_VERCEL_BLOB_API_URL=http://127.0.0.1:4555/api/blob npx next build
-DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/collect_test BLOB_READ_WRITE_TOKEN=vercel_blob_rw_localstore_secret123 VERCEL_BLOB_API_URL=http://127.0.0.1:4555/api/blob BLOB_TEST_CDN_ORIGIN=http://127.0.0.1:4555 ADMIN_EMAILS=admin@example.test npx next start -p 3100
+DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/collect_test BLOB_READ_WRITE_TOKEN=vercel_blob_rw_localstore_secret123 VERCEL_BLOB_API_URL=http://127.0.0.1:4555/api/blob BLOB_TEST_CDN_ORIGIN=http://127.0.0.1:4555 MEMBER_CHECK_URL=http://127.0.0.1:4555/member ADMIN_EMAILS=admin@example.test npx next start -p 3100
 BASE=http://127.0.0.1:3100 VERCEL_BLOB_API_URL=http://127.0.0.1:4555/api/blob node tests/api.test.mjs
 BASE=http://127.0.0.1:3100 node tests/e2e.test.cjs
 ```

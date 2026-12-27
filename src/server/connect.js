@@ -6,7 +6,7 @@ import { stripe, stripeError } from './stripe.js';
 // own form, built from whatever Stripe lists in the account's requirements after each update.
 
 const INCLUDE = ['configuration.recipient', 'defaults', 'identity', 'requirements'];
-const SITE = 'https://innuendo.cc'; // where providers' sales happen
+const SITE = 'https://closedcaptions.vip'; // where providers' sales happen
 
 const LABELS = {
   given_name: 'Legal first name', surname: 'Legal last name', email: 'Email', phone: 'Phone, with country code',

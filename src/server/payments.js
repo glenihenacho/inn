@@ -9,7 +9,6 @@ import { PLANS, PREMIUM_INTERVAL } from './money.js';
 // transfer_group. On Friday each provider is sent their share of the payments that have cleared, which is
 // how the platform keeps its fee, and then the balance goes to their bank.
 
-const DESCRIPTION = { custom: 'Custom request', premium: 'Subscription', plan: 'Promotion subscription', msg: 'Message unlock' };
 const RECURRING = ['premium', 'plan'];
 const sellerShare = (cents) => Math.floor((cents * 80) / 100);
 
@@ -29,7 +28,6 @@ const intentParams = (row, customer) => ({
   amount: row.amount_cents,
   currency: 'usd',
   customer,
-  description: DESCRIPTION[row.kind],
   transfer_group: row.id,
   metadata: { payment_id: row.id },
 });

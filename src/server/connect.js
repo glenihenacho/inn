@@ -78,12 +78,12 @@ export async function startOnboarding(user) {
       {
         contact_email: email,
         dashboard: 'none',
-        identity: { country: 'us', entity_type: 'individual', individual: { email } },
+        identity: { country: 'us', entity_type: 'individual' },
         configuration: { recipient: { capabilities: { stripe_balance: { stripe_transfers: { requested: true } } } } },
         defaults: {
           currency: 'usd',
           responsibilities: { fees_collector: 'application', losses_collector: 'application' },
-          profile: { business_url: SITE, product_description: 'Photo and video subscriptions and custom requests' },
+          profile: { business_url: SITE },
         },
         include: INCLUDE,
       },

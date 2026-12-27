@@ -19,6 +19,7 @@ export function stripe() {
     apiVersion: API_VERSION,
     maxNetworkRetries: 3,
     timeout: 20_000,
+    telemetry: false,
     httpClient: Stripe.createFetchHttpClient(),
     ...(url ? { protocol: url.protocol.slice(0, -1), host: url.hostname, port: url.port } : {}),
   });

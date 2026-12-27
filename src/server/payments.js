@@ -15,7 +15,7 @@ const sellerShare = (cents) => Math.floor((cents * 80) / 100);
 async function customerFor(uid) {
   const r = await q('select customer_id from stripe_users where user_id = $1', [uid]);
   if (r.rows[0] && r.rows[0].customer_id) return r.rows[0].customer_id;
-  const c = await stripe().customers.create({ metadata: { user_id: uid } }, { idempotencyKey: `customer_${uid}` });
+  const c = await stripe().customers.create({}, { idempotencyKey: `customer_${uid}` });
   await q(
     `insert into stripe_users (user_id, customer_id) values ($1, $2)
      on conflict (user_id) do update set customer_id = coalesce(stripe_users.customer_id, excluded.customer_id)`,
@@ -216,7 +216,7 @@ async function recover(paymentId) {
   let reversed = t.amount_reversed;
   if (over > 0) {
     try {
-      await stripe().transfers.createReversal(row.transfer_id, { amount: over, metadata: { payment_id: row.id } }, {
+      await stripe().transfers.createReversal(row.transfer_id, { amount: over }, {
         idempotencyKey: `reversal_${row.id}_${reversed}_${over}_${row.reversal_tries}`,
       });
     } catch (e) {
@@ -303,7 +303,7 @@ async function payProvider({ user_id: uid, account_id: account }, week) {
     // The amount is fixed before the first attempt, so a retry asks Stripe for exactly the same transfer.
     const fixed = await q('update payments set transfer_cents = coalesce(transfer_cents, seller_cents - lost_cents) where id = $1 returning transfer_cents', [p.id]);
     const t = await stripe().transfers.create(
-      { amount: fixed.rows[0].transfer_cents, currency: 'usd', destination: account, transfer_group: p.id, source_transaction: p.charge_id, metadata: { payment_id: p.id } },
+      { amount: fixed.rows[0].transfer_cents, currency: 'usd', destination: account, transfer_group: p.id, source_transaction: p.charge_id },
       { idempotencyKey: `transfer_${p.id}` }
     );
     await q('update payments set transfer_id = $2 where id = $1', [p.id, t.id]);

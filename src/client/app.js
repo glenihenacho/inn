@@ -1332,11 +1332,11 @@ ${S.uid ? '<p class="fine">You can switch sides any time.</p>' : `<p class="fine
     const st = {step: 'email', email: '', code: '', busy: false, sentAt: 0};
     const LEGAL = 'I’m 18 or older and I agree to the <a href="/terms" target="_blank" rel="noopener">Terms</a> and <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.';
     const render = () => {
-      const title = st.step === 'name' ? 'Create your account' : 'Sign in or sign up';
+      const title = st.step === 'name' ? 'Create your account' : 'Sign in';
       const body = st.step === 'email'
-        ? `<p class="sm mut">Enter your email and we’ll send you a 6-digit code. No password needed.</p><label class="fld" for="a-email">Email<input id="a-email" type="email" autocomplete="email" inputmode="email" autocapitalize="off" spellcheck="false" maxlength="254" value="${esc(st.email)}"></label>`
+        ? `<p class="sm mut">innuendo.cc is for approved members with a verified identity. Enter the email from your membership application and we’ll send you a 6-digit code.</p><label class="fld" for="a-email">Email<input id="a-email" type="email" autocomplete="email" inputmode="email" autocapitalize="off" spellcheck="false" maxlength="254" value="${esc(st.email)}"></label>`
         : st.step === 'code'
-          ? `<p class="sm mut">We sent a code to <b style="color:var(--ink)">${esc(st.email)}</b>. It expires in 10 minutes.</p><label class="fld" for="a-code">6-digit code<input id="a-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]*" placeholder="123456" value="${esc(st.code)}"></label><div class="wrap"><button type="button" class="lk2" data-s="resend">Send a new code</button><button type="button" class="lk2" data-s="change">Use a different email</button></div>`
+          ? `<p class="sm mut">If <b style="color:var(--ink)">${esc(st.email)}</b> belongs to an approved member with a verified identity, we’ve sent it a code. It expires in 10 minutes.</p><label class="fld" for="a-code">6-digit code<input id="a-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]*" placeholder="123456" value="${esc(st.code)}"></label><div class="wrap"><button type="button" class="lk2" data-s="resend">Send a new code</button><button type="button" class="lk2" data-s="change">Use a different email</button></div>`
           : `<p class="sm mut">${prm.role === 'collected' ? 'Last step. Next, you’ll set up your profile.' : 'Last step. Pinning people is always free.'}</p><label class="fld" for="a-name">Your name<input id="a-name" maxlength="40" autocomplete="name"></label><label class="chk" for="a-adult"><input type="checkbox" id="a-adult"><span>${LEGAL}</span></label>`;
       const label = st.step === 'email' ? 'Send code' : st.step === 'code' ? 'Continue' : 'Create account';
       el.innerHTML = `<div class="hd bk"><button class="ib" data-act="back" aria-label="Back">${ic('back')}</button><h1>${title}</h1></div>
@@ -1350,7 +1350,7 @@ ${S.uid ? '<p class="fine">You can switch sides any time.</p>' : `<p class="fine
     const busy = (on, text) => { st.busy = on; const b = $('#asub'); if (b) { b.disabled = on; if (text) b.textContent = text; } };
     const sendCode = async () => {
       busy(true, 'Sending…');
-      try { await api('POST', 'auth/request-code', {email: st.email}); st.busy = false; st.step = 'code'; st.code = ''; st.sentAt = now(); render(); toast('Code sent. Check your email.'); }
+      try { await api('POST', 'auth/request-code', {email: st.email}); st.busy = false; st.step = 'code'; st.code = ''; st.sentAt = now(); render(); toast('Check your email.'); }
       catch (x) { busy(false, st.step === 'email' ? 'Send code' : 'Continue'); setErr(x.message); }
     };
     const verify = async extra => {

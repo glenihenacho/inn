@@ -12,12 +12,13 @@ export default function Terms() {
           <a href="/privacy" style={{ fontSize: 15, fontWeight: 600 }}>Privacy</a>
         </div>
         <h1>Terms of Use</h1>
-        <p className="upd">Last updated December 5, 2026</p>
+        <p className="upd">Last updated December 27, 2026</p>
         <p>These terms cover your use of innuendo.cc. By creating an account you agree to them. If you don’t agree, please don’t use innuendo.cc.</p>
 
         <h2>Who can use innuendo.cc</h2>
         <ul>
           <li>You must be at least 18 years old.</li>
+          <li>You must be an approved Closed Captions member with a verified identity. Sign in with the email from your membership application.</li>
           <li>One person per account. Keep access to your email account secure: anyone who can read your sign-in codes can get into your innuendo.cc account.</li>
           <li>Use your real age and don’t pretend to be someone else.</li>
         </ul>

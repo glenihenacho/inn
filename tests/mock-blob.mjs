@@ -113,6 +113,11 @@ const server = http.createServer(async (req, res) => {
       emails.push({ to: body.to, subject: body.subject, text: body.text, at: Date.now() });
       return send(res, 200, { id: 'em_' + emails.length });
     }
+    // closedcaptions.vip's membership check: everyone is a member except "stranger" addresses, and it fails for "outage" ones.
+    if (url.pathname === '/member' && req.method === 'POST') {
+      const { email } = JSON.parse((await readBody(req)).toString() || '{}');
+      return /outage/.test(email) ? send(res, 502, { error: 'unavailable' }) : send(res, 200, { member: !/stranger/.test(email) });
+    }
     if (url.pathname === '/__emails') {
       const to = url.searchParams.get('to');
       return send(res, 200, emails.filter((e) => !to || e.to.includes(to)));

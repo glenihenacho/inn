@@ -2,6 +2,7 @@
 // Run: BASE=http://127.0.0.1:3100 VERCEL_BLOB_API_URL=http://127.0.0.1:4555/api/blob DATABASE_URL=postgres://… node tests/api.test.mjs
 // The server must use the mock price feed (BTC_USD_URL=http://127.0.0.1:4555/btc-usd, BTC_USD_CACHE_MS=1).
 // Prices are in US cents and payments in sats; at the mock's $100,000 per BTC, $1 = 1,000 sats.
+// It must also ask the mock who is a member (MEMBER_CHECK_URL=http://127.0.0.1:4555/member).
 // DATABASE_URL lets the subscription tests move a period's end into the past instead of waiting a week.
 import { uploadPresigned } from '@vercel/blob/client';
 import pg from 'pg';
@@ -125,6 +126,21 @@ async function main() {
   for (let i = 0; i < 4; i++) await anon.post('auth/verify', { email: xe, code: wrong });
   r = await anon.post('auth/verify', { email: xe, code: xc, name: 'X', adult: true, terms: true });
   check('locked after 5 wrong tries', r.status === 400 && r.data.error.code === 'too_many_attempts', r);
+
+  // --- only members get a code, and nothing shows who is one
+  const timed = async (email) => { const t = Date.now(); const res = await anon.post('auth/request-code', { email }); return { ...res, ms: Date.now() - t }; };
+  const se = `stranger${run}@example.test`;
+  const [sr, mr] = [await timed(se), await timed(`member${run}@example.test`)];
+  check('a stranger gets the same reply as a member', sr.status === 200 && JSON.stringify(sr.data) === JSON.stringify(mr.data), { sr, mr });
+  check('and after about the same wait', sr.ms >= 1500 && mr.ms >= 1500 && Math.abs(sr.ms - mr.ms) < 400, { stranger: sr.ms, member: mr.ms });
+  check('but only the member is emailed', !(await lastCode(se)) && /^\d{6}$/.test((await lastCode(`member${run}@example.test`)) || ''));
+  r = await anon.post('auth/request-code', { email: se });
+  check('asking again: the same cooldown', r.status === 429, r);
+  r = await anon.post('auth/verify', { email: se, code: '123456' });
+  check('a guessed code: the same message', r.status === 400 && r.data.error.code === 'invalid_code', r);
+  r = await anon.post('auth/request-code', { email: `outage${run}@example.test` });
+  check('no answer about membership: no code', r.status === 502 && r.data.error.code === 'membership_unavailable' && !(await lastCode(`outage${run}@example.test`)), r);
+
   r = await anon.get('nope');
   check('unknown route 404', r.status === 404, r);
 

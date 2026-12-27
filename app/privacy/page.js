@@ -12,12 +12,13 @@ export default function Privacy() {
           <a href="/terms" style={{ fontSize: 15, fontWeight: 600 }}>Terms</a>
         </div>
         <h1>Privacy Policy</h1>
-        <p className="upd">Last updated December 5, 2026</p>
+        <p className="upd">Last updated December 27, 2026</p>
         <p>This explains what innuendo.cc stores about you, who can see it, and how to delete it.</p>
 
         <h2>What we store</h2>
         <ul>
           <li><b>Account:</b> your name and email address. You sign in with one-time codes we email you, so there’s no password to store. Codes are kept only in scrambled (hashed) form and expire after 10 minutes.</li>
+          <li><b>Membership:</b> when you ask for a code, we check with Closed Captions, which runs membership, that your email belongs to an approved member with a verified identity. We send it your email address and get back only yes or no.</li>
           <li><b>Profile:</b> if you set one up, your display name, age, city, bio, interests, prices, the places you add for Available, your profile photo, and your background photos and videos.</li>
           <li><b>Posts:</b> the text, photos and videos you post, and whether each post is public or premium.</li>
           <li><b>Activity:</b> who you pin, your {card ? 'purchases and payouts' : 'demo purchases, top-ups and payouts'}, custom requests and deliveries, messages, blocks and reports.</li>

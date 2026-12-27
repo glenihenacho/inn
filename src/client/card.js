@@ -12,7 +12,7 @@ const stripeJs = (key) => (loading ||= loadStripe(key).catch(() => { loading = n
 export function openCheckout(root, { key, secret, title, price, note, confirm }) {
   const ov = document.createElement('div');
   ov.className = 'ov';
-  ov.innerHTML = `<form class="sheet" role="dialog" aria-modal="true" aria-label="Card payment"><div class="grab"></div><h3></h3><p class="sm mut"></p><div class="pel"><div class="spin"></div></div><p class="err" role="alert"></p><button class="btn pri wide" type="submit" disabled></button><button class="btn gh wide" type="button">Cancel</button><p class="fine ctr">Card payments are handled by Stripe.</p></form>`;
+  ov.innerHTML = `<form class="sheet" role="dialog" aria-modal="true" aria-label="Card payment"><div class="grab"></div><h3></h3><p class="sm mut"></p><div class="pel"><div class="spin"></div></div><p class="err" role="alert"></p><button class="btn pri wide" type="submit" disabled></button><button class="btn gh wide" type="button">Cancel</button><p class="fine ctr">Charged by Closed Captions. Card payments are handled by Stripe.</p></form>`;
   const $ = (s) => ov.querySelector(s);
   const form = $('form'), pay = $('.pri'), cancel = $('.gh'), err = $('.err');
   $('h3').textContent = title;

@@ -89,6 +89,7 @@ async function main() {
   eq('responsibilities', create.body.defaults.responsibilities, { fees_collector: 'application', losses_collector: 'application' });
   eq('only the recipient configuration', create.body.configuration, { recipient: { capabilities: { stripe_balance: { stripe_transfers: { requested: true } } } } });
   eq('pinned API version', create.version, '2026-12-16.endive');
+  eq('website is where the sales happen', create.body.defaults.profile.business_url, 'https://innuendo.cc');
   check('no v1 type, idempotent', !('type' in create.body) && !!create.key);
   const acct = (await one('select account_id from stripe_users where user_id = $1', [seller.id])).account_id;
   const sched = (await calls('/v1/balance_settings')).at(-1);

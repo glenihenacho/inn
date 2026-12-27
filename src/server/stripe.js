@@ -6,8 +6,14 @@ export const API_VERSION = '2026-12-16.endive';
 const secretKey = () => process.env.STRIPE_SECRET_KEY || '';
 export const publishableKey = () => process.env.STRIPE_PUBLISHABLE_KEY || '';
 
-/** Card payments are on only with a pair of sandbox keys. Without them the app keeps its demo wallet. */
-export const stripeOn = () => /^(sk|rk)_test_/.test(secretKey()) && /^pk_test_/.test(publishableKey());
+/** 'live' or 'test' when both keys are set and belong together, otherwise null. */
+export function stripeMode() {
+  const s = /^(?:sk|rk)_(live|test)_/.exec(secretKey()), p = /^pk_(live|test)_/.exec(publishableKey());
+  return s && p && s[1] === p[1] ? s[1] : null;
+}
+
+/** Card payments are on only with a matching pair of keys. Without them the app keeps its demo wallet. */
+export const stripeOn = () => stripeMode() !== null;
 
 let client = null;
 export function stripe() {

@@ -6,7 +6,7 @@ Full-screen profiles, one person at a time. Clients browse, pin people (free), s
 
 **Payments are demo-only.** Wallet top-ups, subscriptions, earnings and payouts are simulated; no bitcoin moves. Subscriptions renew automatically from the wallet (`src/server/subscriptions.js`).
 
-**Card payments (Stripe, sandbox).** With the Stripe keys set, the demo wallet is replaced by card payments. See [Stripe](#stripe).
+**Card payments (Stripe).** With the Stripe keys set, the demo wallet is replaced by card payments. See [Stripe](#stripe).
 
 ## Stack
 
@@ -32,7 +32,7 @@ Separate charges and transfers with Accounts v2. Providers are recipient account
 - Every Friday at 3 PM New York time, `/api/cron/payouts` transfers 80% of each cleared sale and pays every provider's balance to their bank. Custom requests are included once delivered. `/api/cron/renewals` runs daily.
 - Refund from the Stripe Dashboard. Refunds and disputes take the provider's share back with a transfer reversal, or from the next Friday run if their balance is too low.
 
-Setup (sandbox keys only; see `.env.example`):
+Setup (start with sandbox keys; see `.env.example`):
 
 1. In a Stripe sandbox, turn on Connect and finish the platform profile. Set the platform's own payouts to manual, so its balance can cover transfers.
 2. Add three event destinations for `https://pay.closedcaptions.vip/webhook`, all on API version `2026-12-16.endive`:
@@ -40,6 +40,8 @@ Setup (sandbox keys only; see `.env.example`):
    - Connected accounts, snapshot: `payout.failed`, `payout.paid`
    - Your account, thin: `v2.core.account.updated`, `v2.core.account[requirements].updated`, `v2.core.account[configuration.recipient].capability_status_updated`
 3. Set `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY`, `STRIPE_WEBHOOK_SECRET` (the three signing secrets, comma-separated) and `CRON_SECRET`, then redeploy.
+
+Going live: do steps 1 and 2 again in live mode, then replace both keys and all three signing secrets together and redeploy. The first start with live keys copies every sandbox and demo-wallet record to `sandbox_archive` and clears it (`src/server/golive.js`). Providers set up payouts again. From then on, a server without live keys refuses to take payments.
 
 Code: `src/server/stripe.js` (client), `connect.js` (accounts), `payments.js` (charges, renewals, refunds, Friday run), `webhooks.js`; `src/client/card.js`.
 
@@ -68,5 +70,6 @@ The Stripe tests also need `node tests/mock-stripe.mjs` and a server started wit
 
 ```bash
 BASE=http://127.0.0.1:3100 node tests/stripe.test.mjs
+# the switch to live keys: node tests/live.test.mjs (needs an empty database)
 BASE=http://127.0.0.1:3100 node tests/stripe-ui.test.cjs
 ```

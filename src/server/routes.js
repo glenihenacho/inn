@@ -19,11 +19,14 @@ import { text, oneLine, int, bool, id, oneOf, normEmail } from './validate.js';
 import { PLANS, PRICE_MIN, PRICE_MAX, CUSTOM_MAX, CUSTOM_DEFAULT, TOPUP_MIN, WALLET_CAP, btc, usd, usdToSats, satsToUsdCents } from './money.js';
 import { planQuote, subscribePlan, subscribePremium, startOnCard, setAutoRenew, hasActivePlan, sweepRenewals, chargeFor, priceUnavailable } from './subscriptions.js';
 import { stripeOn } from './stripe.js';
+import { paymentsOpen, requirePaymentsOpen } from './golive.js';
 import { startPayment, confirmPayment, closeStripeUser } from './payments.js';
 import { startOnboarding, submitOnboarding } from './connect.js';
 import { retryEvents } from './webhooks.js';
 import { btcUsd } from './btcprice.js';
 
+// Everything that moves money. Deleting an account is here because it can owe refunds.
+const MONEY = new Set(['account/delete', 'wallet/topup', 'wallet/payout', 'purchases', 'plan', 'payments/confirm', 'payouts/setup', 'payouts/submit']);
 const MAX_MEDIA = 12; // background photos and videos on a profile
 const MAX_POST_MEDIA = 4; // photos or videos in one post
 const POST_TEXT_MAX = 280;
@@ -872,7 +875,7 @@ let lastEvents = 0;
 function sweepEvents() {
   if (Date.now() - lastEvents < 60e3) return;
   lastEvents = Date.now();
-  background(retryEvents(), 'stripe event retries');
+  background(paymentsOpen().then((ok) => ok && retryEvents()), 'stripe event retries');
 }
 
 export async function dispatch(req, ctx) {
@@ -900,6 +903,7 @@ export async function dispatch(req, ctx) {
       await ensureSchema();
       sweepRenewals();
       if (stripeOn()) sweepEvents();
+      if (method === 'POST' && MONEY.has(parts.join('/'))) await requirePaymentsOpen();
     }
     return await match.fn(req, args, body);
   } catch (e) {

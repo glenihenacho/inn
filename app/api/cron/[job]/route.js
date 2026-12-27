@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { ensureSchema } from '../../../../src/server/schema.js';
 import { json } from '../../../../src/server/http.js';
 import { stripeOn } from '../../../../src/server/stripe.js';
+import { paymentsOpen } from '../../../../src/server/golive.js';
 import { payProviders } from '../../../../src/server/payments.js';
 import { renewDue } from '../../../../src/server/subscriptions.js';
 import { retryEvents } from '../../../../src/server/webhooks.js';
@@ -18,6 +19,7 @@ export async function GET(req, ctx) {
   if (!secret || !crypto.timingSafeEqual(digest(req.headers.get('authorization') || ''), digest(`Bearer ${secret}`))) return json({ error: 'unauthorized' }, 401);
   if (!stripeOn()) return json({ ok: true, skipped: true });
   await ensureSchema();
+  if (!(await paymentsOpen())) return json({ ok: true, skipped: true });
   const { job } = await ctx.params;
   await retryEvents();
   if (job === 'renewals') return json({ ok: true, renewed: await renewDue({ limit: 500 }) });

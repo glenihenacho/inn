@@ -84,7 +84,7 @@ export async function buildState(sessionUser) {
       `select count(*)::int as n from subscriptions where creator_id = $1 and kind = 'premium' and current_period_end > now()`,
       [uid]
     ),
-    card ? q('select account_id, ready, payouts_ready, fields from stripe_users where user_id = $1', [uid]) : { rows: [] },
+    card ? q('select account_id, ready, payouts_ready, fields, payment_method, card from stripe_users where user_id = $1', [uid]) : { rows: [] },
     card ? q('select amount_cents, status, failure, created_at from payouts where user_id = $1 order by created_at desc limit 100', [uid]) : { rows: [] },
     card ? q(`select purchase_id, seller_cents, lost_cents, transfer_id, disputed from payments where seller_id = $1 and status = 'paid' and purchase_id is not null`, [uid]) : { rows: [] },
   ]);
@@ -362,6 +362,7 @@ export async function buildState(sessionUser) {
     prefs: { role: user.role || null, seenAlertsAt: ms(user.seen_alerts_at), readAt },
     wallet: { balance: sats(user.balance_sats), topups: topups.reverse(), payouts: payouts.reverse(), plans: plans.reverse() },
     subs,
+    savedCard: payUserR.rows[0] && payUserR.rows[0].payment_method ? { ...payUserR.rows[0].card, id: payUserR.rows[0].payment_method } : null,
     payout: card
       ? {
           started: !!(payUserR.rows[0] && payUserR.rows[0].account_id),

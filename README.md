@@ -37,6 +37,7 @@ Optional env var `BLOB_ACCESS=public` if you use a public Blob store instead.
 Separate charges and transfers with Accounts v2. Providers are recipient accounts with no Stripe Dashboard, and set up payouts in the app.
 
 - Clients pay for custom requests, subscriptions and message unlocks. Providers pay for the promotion subscription (premium account).
+- Clients and providers add or replace their saved card under Me → Options → **Payment method**. It pays for subscription renewals and is offered first at checkout. Subscribing with another card saves that one instead.
 - Every Friday at 3 PM New York time, `/api/cron/payouts` transfers 80% of each cleared sale and pays every provider's balance to their bank. Custom requests are included once delivered. `/api/cron/renewals` runs daily.
 - Refund from the Stripe Dashboard. Refunds and disputes take the provider's share back with a transfer reversal, or from the next Friday run if their balance is too low.
 
@@ -47,7 +48,7 @@ Setup (start with sandbox keys; see `.env.example`):
    - Your account, snapshot: `payment_intent.succeeded`, `payment_intent.payment_failed`, `charge.refunded`, `charge.dispute.created`
    - Connected accounts, snapshot: `payout.failed`, `payout.paid`
    - Your account, thin: `v2.core.account.updated`, `v2.core.account[requirements].updated`, `v2.core.account[configuration.recipient].capability_status_updated`
-3. Set `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY`, `STRIPE_WEBHOOK_SECRET` (the three signing secrets, comma-separated) and `CRON_SECRET`, then redeploy.
+3. Set `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY`, `STRIPE_WEBHOOK_SECRET` (the three signing secrets, comma-separated) and `CRON_SECRET`, then redeploy. A restricted secret key also needs write access to Customers, Setup Intents and Payment Methods for saved cards.
 
 Going live: do steps 1 and 2 again in live mode, then replace both keys and all three signing secrets together and redeploy. The first start with live keys copies every sandbox and demo-wallet record to `sandbox_archive` and clears it (`src/server/golive.js`). Providers set up payouts again. From then on, a server without live keys refuses to take payments.
 

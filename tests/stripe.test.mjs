@@ -110,6 +110,31 @@ async function main() {
   await webhook('v2.core.account[configuration.recipient].capability_status_updated', { id: acct }, { thin: true, secret: 'whsec_c' });
   eq('a thin account event refreshes readiness', (await one('select ready from stripe_users where user_id = $1', [seller.id])).ready, true);
 
+  // --- a saved card, added from the options without buying anything
+  await buyer.refresh();
+  eq('no card at first', buyer.state.savedCard, null);
+  const addCard = async (c, last4) => {
+    const s = await c.post('card/setup');
+    await mock('/__save', { id: s.data.setupId, last4 });
+    return { setupId: s.data.setupId, save: await c.post('card/save', { setupId: s.data.setupId }) };
+  };
+  r = await buyer.post('card/setup');
+  check('card form started', r.status === 200 && r.data.clientSecret && r.data.setupId, r.data);
+  const si = (await calls('/v1/setup_intents')).at(-1);
+  eq('cards only, for later charges', [si.body.usage, si.body.allowed_payment_method_types, !!si.body.customer, !!si.key], ['off_session', { 0: 'card' }, true, true]);
+  r = await buyer.post('card/save', { setupId: r.data.setupId });
+  eq('an unfinished form saves nothing', [r.data.status, buyer.state.savedCard], ['requires_payment_method', null]);
+  const first = await addCard(buyer, '1111');
+  const { id: firstId, brand, last4, month, year } = buyer.state.savedCard;
+  eq('card saved', [brand, last4, month, year], ['visa', '1111', 4, 2031]);
+  eq('someone else can’t save it', [(await seller.post('card/save', { setupId: first.setupId })).status, (await addCard(seller, '3333')).save.status, (await seller.post('card/save', { setupId: first.setupId })).status], [404, 200, 404]);
+  eq('nor an unknown one', (await buyer.post('card/save', { setupId: 'seti_none' })).status, 404);
+  await addCard(buyer, '2222');
+  eq('a new card replaces it', [buyer.state.savedCard.last4, buyer.state.savedCard.id === firstId], ['2222', false]);
+  eq('and the old one is removed from Stripe', (await calls(`/v1/payment_methods/${firstId}/detach`)).length, 1);
+  eq('a replaced card can’t come back', [(await buyer.post('card/save', { setupId: first.setupId })).status, (await buyer.refresh()).savedCard.last4], [404, '2222']);
+  eq('saving a card buys nothing', (await one('select count(*)::int as n from payments where user_id = $1', [buyer.id])).n, 0);
+
   // --- webhook security
   eq('wrong signature refused', (await webhook('charge.refunded', { id: 'ch_x' }, { secret: 'whsec_other' })).status, 400);
   eq('unsigned refused', (await fetch(BASE + '/webhook', { method: 'POST', body: '{}' })).status, 400);
@@ -143,12 +168,16 @@ async function main() {
   await mock('/__pay', { id: sub.payment_intent });
   await webhook('payment_intent.succeeded', { id: sub.payment_intent });
   await buyer.refresh();
+  eq('subscribing with another card saves that one', buyer.state.savedCard.last4, '4242');
   check('subscription active', buyer.state.subs[0].active && buyer.state.subs[0].usd === 10, buyer.state.subs);
   eq('subscribing again is free', (await buyer.post('purchases', { pid: seller.id, kind: 'premium', price: 1000 })).data.already, true);
 
   // --- promotion subscription: the platform keeps it all
   r = await seller.post('plan', { period: 'week' });
+  await mock('/__set', { hideCards: true });
   x = await pay(seller, r);
+  await mock('/__set', { hideCards: false });
+  eq('a payment goes through even if the card’s details can’t be read', [x.confirm.data.status, Object.keys(seller.state.savedCard)], ['succeeded', ['id']]);
   eq('promotion active', [seller.state.subs[0].kind, seller.state.subs[0].active, seller.state.subs[0].usd], ['plan', true, 125]);
   eq('no provider share', [(await payment(r.data.pay.paymentId)).seller_id, (await payment(r.data.pay.paymentId)).seller_cents], [null, 0]);
   eq('switching billing is free', (await seller.post('plan', { period: 'month' })).data.already, true);
@@ -213,6 +242,16 @@ async function main() {
   eq('renewed once', [b2.state.subs[0].active, (await one(`select count(*)::int as n from payments where user_id = $1 and kind = 'premium' and status = 'paid'`, [b2.id])).n], [true, 2]);
   const ren = (await calls('/v1/payment_intents')).filter((c) => c.body.off_session).at(-1);
   check('charged off session on the saved card', ren.body.confirm === 'true' && !!ren.body.payment_method, ren);
+  await addCard(b2, '5555');
+  await expire(b2.id);
+  await b2.refresh();
+  eq('the next renewal uses the updated card', [b2.state.subs[0].active, b2.state.savedCard.last4, (await calls('/v1/payment_intents')).filter((c) => c.body.off_session).at(-1).body.payment_method], [true, '5555', b2.state.savedCard.id]);
+  // A renewal on the old card that settles after the card was changed must not bring the old card back.
+  const late = await one(`select id, payment_intent from payments where user_id = $1 and renewal_key is not null order by created_at limit 1`, [b2.id]);
+  await db.query(`update payments set status = 'pending' where id = $1`, [late.id]);
+  await webhook('payment_intent.succeeded', { id: late.payment_intent });
+  await b2.refresh();
+  eq('a late renewal keeps the updated card', [(await payment(late.id)).status, b2.state.savedCard.last4], ['paid', '5555']);
   await expire(b2.id);
   await mock('/__set', { card: 'decline' });
   await b2.refresh();
@@ -232,7 +271,7 @@ async function main() {
   const waiting = (await one(`select count(*)::int as n from payments where seller_id = $1 and transfer_id is null and kind = 'premium' and status = 'paid'`, [seller.id])).n;
   await nextWeek();
   await cron('payouts');
-  eq('and what they earned is still paid', [waiting, (await one(`select count(*)::int as n from payments where seller_id = $1 and transfer_id is null and kind = 'premium' and status = 'paid'`, [seller.id])).n], [2, 0]);
+  eq('and what they earned is still paid', [waiting, (await one(`select count(*)::int as n from payments where seller_id = $1 and transfer_id is null and kind = 'premium' and status = 'paid'`, [seller.id])).n], [3, 0]);
 
   const all = await mock('/__calls');
   const noKey = all.filter((c) => c.method === 'POST' && !c.key && !/\/v2\/core\/accounts\/acct_/.test(c.path));

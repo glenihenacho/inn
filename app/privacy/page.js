@@ -22,7 +22,7 @@ export default function Privacy() {
           <li><b>Profile:</b> if you set one up, your display name, age, city, bio, interests, prices, the places you add for Available, your profile photo, and your background photos and videos.</li>
           <li><b>Posts:</b> the text, photos and videos you post, and whether each post is public or premium.</li>
           <li><b>Activity:</b> who you pin, your {card ? 'purchases and payouts' : 'demo purchases, top-ups and payouts'}, custom requests and deliveries, messages, blocks and reports.</li>
-          {card && <li><b>Payments:</b> Stripe handles card payments and provider payouts. Card and bank numbers go straight to Stripe. Identity details that providers enter for payouts pass through to Stripe, and we don’t keep them. See <a href="https://stripe.com/privacy">Stripe’s Privacy Policy</a>.</li>}
+          {card && <li><b>Payments:</b> Stripe handles card payments and provider payouts. Card and bank numbers go straight to Stripe. We keep only your saved card’s brand, last four digits and expiry date, to show you which card it is. Identity details that providers enter for payouts pass through to Stripe, and we don’t keep them. See <a href="https://stripe.com/privacy">Stripe’s Privacy Policy</a>.</li>}
           <li><b>Security data:</b> your IP address is used briefly to limit sign-in and sign-up attempts.</li>
         </ul>
 

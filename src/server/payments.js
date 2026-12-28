@@ -24,6 +24,19 @@ async function customerFor(uid) {
   return c.id;
 }
 
+/** What we keep of a saved card, to show which one it is. The number itself stays with Stripe. */
+const cardInfo = (pm) => (pm.card ? { brand: pm.card.brand, last4: pm.card.last4, month: pm.card.exp_month, year: pm.card.exp_year } : { brand: pm.type });
+
+/** Looks up a saved card's details. They are only for show, so a payment never fails for want of them. */
+async function refreshCard(uid, method) {
+  try {
+    const pm = await stripe().paymentMethods.retrieve(method);
+    await q('update stripe_users set card = $3 where user_id = $1 and payment_method = $2', [uid, method, cardInfo(pm)]);
+  } catch (e) {
+    console.warn('[stripe] card details not read', uid, e && e.code);
+  }
+}
+
 const intentParams = (row, customer) => ({
   amount: row.amount_cents,
   currency: 'usd',
@@ -94,6 +107,7 @@ async function extendSubscription(c, row) {
  */
 export async function settle(intentId) {
   const pi = await stripe().paymentIntents.retrieve(intentId);
+  let subscriber = null;
   const refund = await tx(async (c) => {
     const r = await c.query('select * from payments where payment_intent = $1 or id = $2 for update', [pi.id, (pi.metadata && pi.metadata.payment_id) || '']);
     const row = r.rows[0];
@@ -112,7 +126,11 @@ export async function settle(intentId) {
     await c.query(`update payments set status = 'paid', error = null, paid_at = now(), payment_intent = $2, charge_id = $3 where id = $1`, [
       row.id, pi.id, pi.latest_charge,
     ]);
-    if (RECURRING.includes(row.kind)) await c.query('update stripe_users set payment_method = $2 where user_id = $1', [row.user_id, pi.payment_method]);
+    if (RECURRING.includes(row.kind) && pi.payment_method) {
+      subscriber = row.user_id;
+      // Subscribing saves the card. A renewal doesn't: the person may have chosen another card since.
+      if (!row.renewal_key) await c.query('update stripe_users set payment_method = $2, card = null where user_id = $1 and payment_method is distinct from $2', [row.user_id, pi.payment_method]);
+    }
     // If either account was deleted meanwhile there is nothing to hand over, so the money goes back.
     const people = [row.user_id, row.seller_id].filter(Boolean);
     const alive = await c.query('select id from users where id = any($1::text[]) for share', [people]);
@@ -132,6 +150,7 @@ export async function settle(intentId) {
     if (RECURRING.includes(row.kind)) await extendSubscription(c, row);
     return null;
   });
+  if (subscriber) await refreshCard(subscriber, pi.payment_method);
   if (refund) {
     await stripe().refunds.create({ payment_intent: pi.id }, { idempotencyKey: `refund_${refund}` });
     await q('update payments set refund_due = false where id = $1', [refund]);
@@ -154,7 +173,7 @@ export async function closeStripeUser(uid) {
   const r = await q('select customer_id from stripe_users where user_id = $1', [uid]);
   if (!r.rows[0] || !r.rows[0].customer_id) return;
   await stripe().customers.del(r.rows[0].customer_id);
-  await q('update stripe_users set customer_id = null, payment_method = null where user_id = $1', [uid]);
+  await q('update stripe_users set customer_id = null, payment_method = null, card = null where user_id = $1', [uid]);
 }
 
 /** The buyer's browser says it finished. The answer comes from Stripe, not from the browser. */
@@ -166,6 +185,46 @@ export async function confirmPayment(user, paymentId) {
     const p = await q('select purchase_id from payments where id = $1', [paymentId]);
     return { status, purchaseId: p.rows[0].purchase_id };
   } catch (e) {
+    throw stripeError(e);
+  }
+}
+
+// ---- the saved card ------------------------------------------------------------------------------------
+
+/** Starts saving a card without paying for anything. Returns what the browser needs to show the card form. */
+export async function startCardSetup(user) {
+  try {
+    const si = await stripe().setupIntents.create(
+      { customer: await customerFor(user.id), usage: 'off_session', allowed_payment_method_types: ['card'] },
+      { idempotencyKey: newId('card_') }
+    );
+    return { setupId: si.id, clientSecret: si.client_secret };
+  } catch (e) {
+    throw stripeError(e);
+  }
+}
+
+/** The browser says the card form is done. Stripe confirms it, then the card replaces the one saved before. */
+export async function saveCard(user, setupId) {
+  const gone = () => new HttpError(404, 'not_found', 'That card couldn’t be saved. Try again.');
+  const who = await q('select customer_id from stripe_users where user_id = $1', [user.id]);
+  const customer = who.rows[0] && who.rows[0].customer_id;
+  if (!customer) throw gone();
+  try {
+    const si = await stripe().setupIntents.retrieve(setupId, { expand: ['payment_method'] });
+    if (si.customer !== customer) throw gone();
+    if (si.status !== 'succeeded') return { status: si.status };
+    const pm = si.payment_method;
+    if (!pm || pm.customer !== customer) throw gone(); // replaced by a newer card since
+    const old = await tx(async (c) => {
+      const r = await c.query('select payment_method from stripe_users where user_id = $1 for update', [user.id]);
+      await c.query('update stripe_users set payment_method = $2, card = $3 where user_id = $1', [user.id, pm.id, cardInfo(pm)]);
+      return r.rows[0] && r.rows[0].payment_method;
+    });
+    if (old && old !== pm.id) await stripe().paymentMethods.detach(old).catch((e) => console.warn('[stripe] old card not removed', user.id, e && e.code));
+    return { status: si.status };
+  } catch (e) {
+    if (e && e.code === 'resource_missing') throw gone();
     throw stripeError(e);
   }
 }

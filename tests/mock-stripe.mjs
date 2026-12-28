@@ -1,6 +1,6 @@
 // A small in-memory stand-in for the Stripe API calls the app makes. Run: node tests/mock-stripe.mjs (port 4556).
-// Test controls: POST /__pay {id, card: 'ok'|'decline'}, /__refund {charge, amount}, /__clear (funds become available),
-// /__set {card: 'ok'|'decline'} (what saved cards do), GET /__calls?path=…
+// Test controls: POST /__pay {id, card: 'ok'|'decline', pm: a saved card}, /__save {id, last4} (a card form is completed), /__refund {charge, amount}, /__clear (funds become available),
+// /__set {card: 'ok'|'decline'} (what saved cards do) or {hideCards: true} (the key may not read cards), GET /__calls?path=…
 import http from 'node:http';
 
 const db = { objects: new Map(), idem: new Map(), calls: [], balance: new Map(), saved: 'ok', cleared: false };
@@ -30,9 +30,11 @@ function account(a) {
   return { ...a, configuration: { recipient: { applied: true, capabilities: { stripe_balance: { stripe_transfers: { status: active }, payouts: { status: active } } } } },
     requirements: { entries: missing.map((k) => ({ description: k, awaiting_action_from: 'user', errors: [], minimum_deadline: { status: k.includes('id_numbers') ? 'eventually_due' : 'currently_due' } })) } };
 }
+const newCard = (customer, last4 = '4242') => put({ id: id('pm'), object: 'payment_method', type: 'card', customer: customer || null, card: { brand: 'visa', last4, exp_month: 4, exp_year: 2031 } });
+const expand = (o, b) => (o && b.expand && Object.values(b.expand).includes('payment_method') ? { ...o, payment_method: db.objects.get(o.payment_method) || null } : o);
 function succeed(pi) {
   const ch = put({ id: id('ch'), object: 'charge', amount: pi.amount, amount_refunded: 0, currency: 'usd', payment_intent: pi.id, transfer_group: pi.transfer_group });
-  Object.assign(pi, { status: 'succeeded', amount_received: pi.amount, latest_charge: ch.id, payment_method: pi.payment_method || id('pm'), last_payment_error: null });
+  Object.assign(pi, { status: 'succeeded', amount_received: pi.amount, latest_charge: ch.id, payment_method: pi.payment_method || newCard(pi.setup_future_usage && pi.customer).id, last_payment_error: null });
 }
 const declined = (pi) => { pi.status = 'requires_payment_method'; pi.last_payment_error = { code: 'card_declined', message: 'Your card was declined.' }; };
 const bal = (acct) => db.balance.get(acct) || 0;
@@ -54,7 +56,15 @@ const routes = [
     }
     return pi;
   }],
-  ['GET', /^\/v1\/(?:payment_intents|disputes|transfers|payouts)\/(\w+)$/, ([x]) => db.objects.get(x)],
+  ['GET', /^\/v1\/(?:payment_intents|setup_intents|disputes|transfers|payouts)\/(\w+)$/, ([x], b) => expand(db.objects.get(x), b)],
+  ['POST', /^\/v1\/setup_intents$/, (_, b) => {
+    if (b.payment_method_types) throw fail(400, 'invalid_request_error', 'Received unknown parameter: payment_method_types', { code: 'parameter_unknown' });
+    const si = put({ id: id('seti'), object: 'setup_intent', status: 'requires_payment_method', ...b });
+    si.client_secret = `${si.id}_secret_x`;
+    return si;
+  }],
+  ['GET', /^\/v1\/payment_methods\/(\w+)$/, ([x]) => { if (db.hideCards) throw fail(403, 'invalid_request_error', 'The provided key does not have the required permissions.'); return db.objects.get(x); }],
+  ['POST', /^\/v1\/payment_methods\/(\w+)\/detach$/, ([x]) => Object.assign(db.objects.get(x), { customer: null })],
   ['GET', /^\/v1\/charges\/(\w+)$/, ([x]) => ({ ...db.objects.get(x), balance_transaction: { id: 'txn', available_on: Math.floor(Date.now() / 1000) + (db.cleared ? -60 : 86400) } })],
   ['POST', /^\/v1\/refunds$/, (_, b) => { const ch = db.objects.get(db.objects.get(b.payment_intent).latest_charge); ch.amount_refunded = ch.amount; return { id: id('re'), object: 'refund' }; }],
   ['POST', /^\/v1\/transfers$/, (_, b) => {
@@ -76,11 +86,12 @@ const routes = [
     return put({ id: id('po'), object: 'payout', status: 'pending', ...b, amount: +b.amount });
   }],
   // test controls
-  ['POST', /^\/__pay$/, (_, b) => { const pi = db.objects.get(b.id); if (b.card === 'decline') declined(pi); else succeed(pi); return pi; }],
+  ['POST', /^\/__pay$/, (_, b) => { const pi = db.objects.get(b.id); if (b.pm) pi.payment_method = b.pm; if (b.card === 'decline') declined(pi); else succeed(pi); return pi; }],
+  ['POST', /^\/__save$/, (_, b) => { const si = db.objects.get(b.id); return Object.assign(si, { status: 'succeeded', payment_method: newCard(si.customer, b.last4).id }); }],
   ['POST', /^\/__refund$/, (_, b) => { db.objects.get(b.charge).amount_refunded = b.amount; return {}; }],
   ['POST', /^\/__dispute$/, (_, b) => put({ id: id('dp'), object: 'dispute', charge: b.charge })],
   ['POST', /^\/__payout_failed$/, (_, b) => { const p = db.objects.get(b.id); p.status = 'failed'; p.failure_message = 'The bank account has been closed.'; db.balance.set(b.account, bal(b.account) + p.amount); return p; }],
-  ['POST', /^\/__set$/, (_, b) => { if (b.card) db.saved = b.card; if ('cleared' in b) db.cleared = b.cleared; return {}; }],
+  ['POST', /^\/__set$/, (_, b) => { if (b.card) db.saved = b.card; if ('cleared' in b) db.cleared = b.cleared; if ('hideCards' in b) db.hideCards = b.hideCards; return {}; }],
 ];
 
 http.createServer((req, res) => {
@@ -90,7 +101,7 @@ http.createServer((req, res) => {
     const url = new URL(req.url, 'http://x');
     const send = (status, body) => { res.writeHead(status, { 'content-type': 'application/json', 'request-id': 'req_mock' }); res.end(JSON.stringify(body)); };
     if (url.pathname === '/__calls') return send(200, db.calls.filter((c) => !url.searchParams.get('path') || c.path === url.searchParams.get('path')));
-    const body = /json/.test(req.headers['content-type'] || '') ? JSON.parse(raw || '{}') : form(raw);
+    const body = /json/.test(req.headers['content-type'] || '') ? JSON.parse(raw || '{}') : form(raw || url.search.slice(1));
     const key = req.headers['idempotency-key'], acct = req.headers['stripe-account'];
     if (!url.pathname.startsWith('/__')) db.calls.push({ method: req.method, path: url.pathname, body, key: key || null, acct: acct || null, version: req.headers['stripe-version'] });
     const seen = key && db.idem.get(key);
@@ -98,7 +109,7 @@ http.createServer((req, res) => {
     const r = routes.find(([m, re]) => m === req.method && re.test(url.pathname));
     if (!r) return send(404, { error: { type: 'invalid_request_error', message: `mock has no ${req.method} ${url.pathname}` } });
     let status = 200, out;
-    try { out = r[2](r[1].exec(url.pathname).slice(1), body, acct); if (!out) throw fail(404, 'invalid_request_error', 'No such object'); }
+    try { out = r[2](r[1].exec(url.pathname).slice(1), body, acct); if (!out) throw fail(404, 'invalid_request_error', 'No such object', { code: 'resource_missing' }); }
     catch (e) { if (!e.body) console.error(e); status = e.status || 500; out = e.body || { error: { type: 'api_error', message: e.message } }; }
     if (key && req.method === 'POST') db.idem.set(key, { raw, status, body: JSON.parse(JSON.stringify(out)) });
     send(status, out);

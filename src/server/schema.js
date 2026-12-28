@@ -467,6 +467,9 @@ create table if not exists stripe_events (
 create index if not exists stripe_events_open_idx on stripe_events (created_at) where done_at is null;
 `;
 
+// V8: what the app shows of a saved card: brand, last four digits and expiry.
+const V8 = `alter table stripe_users add column if not exists card jsonb`;
+
 const MIGRATIONS = [
   { v: 1, sql: V1, seed: seedSamples },
   { v: 2, sql: V2 },
@@ -475,6 +478,7 @@ const MIGRATIONS = [
   { v: 5, sql: V5 },
   { v: 6, sql: V6, seed: seedV6 },
   { v: 7, sql: V7 },
+  { v: 8, sql: V8 },
 ];
 const LATEST = MIGRATIONS[MIGRATIONS.length - 1].v;
 

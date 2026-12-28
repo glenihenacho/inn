@@ -415,3 +415,4 @@ p{margin:0}
 .sheet>*{flex-shrink:0}
 .pel{min-height:120px;display:flex;flex-direction:column;justify-content:center}
 .pel>div:last-child{width:100%}
+.pel.sv{min-height:0}

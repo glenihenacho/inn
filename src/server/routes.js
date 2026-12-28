@@ -21,13 +21,13 @@ import { PLANS, PRICE_MIN, PRICE_MAX, CUSTOM_MAX, CUSTOM_DEFAULT, TOPUP_MIN, WAL
 import { planQuote, subscribePlan, subscribePremium, startOnCard, setAutoRenew, hasActivePlan, sweepRenewals, chargeFor, priceUnavailable } from './subscriptions.js';
 import { stripeOn } from './stripe.js';
 import { paymentsOpen, requirePaymentsOpen } from './golive.js';
-import { startPayment, confirmPayment, closeStripeUser } from './payments.js';
+import { startPayment, confirmPayment, startCardSetup, saveCard, closeStripeUser } from './payments.js';
 import { startOnboarding, submitOnboarding } from './connect.js';
 import { retryEvents } from './webhooks.js';
 import { btcUsd } from './btcprice.js';
 
 // Everything that moves money. Deleting an account is here because it can owe refunds.
-const MONEY = new Set(['account/delete', 'wallet/topup', 'wallet/payout', 'purchases', 'plan', 'payments/confirm', 'payouts/setup', 'payouts/submit']);
+const MONEY = new Set(['account/delete', 'wallet/topup', 'wallet/payout', 'purchases', 'plan', 'payments/confirm', 'card/setup', 'card/save', 'payouts/setup', 'payouts/submit']);
 const MAX_MEDIA = 12; // background photos and videos on a profile
 const MAX_POST_MEDIA = 4; // photos or videos in one post
 const POST_TEXT_MAX = 280;
@@ -667,6 +667,18 @@ route('POST', 'payments/confirm', async (req, _p, body) => {
   const { user } = await requireUser(req);
   await rateLimit(`confirm:${user.id}`, 120, 3600);
   return withState(user, await confirmPayment(user, id(body.paymentId, 'payment')));
+});
+
+route('POST', 'card/setup', async (req) => {
+  const { user } = await requireUser(req);
+  await rateLimit(`card:${user.id}`, 20, 3600);
+  return json({ ok: true, ...(await startCardSetup(user)) });
+});
+
+route('POST', 'card/save', async (req, _p, body) => {
+  const { user } = await requireUser(req);
+  await rateLimit(`confirm:${user.id}`, 120, 3600);
+  return withState(user, await saveCard(user, id(body.setupId, 'card')));
 });
 
 route('POST', 'payouts/setup', async (req) => {

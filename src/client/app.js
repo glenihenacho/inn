@@ -19,7 +19,7 @@ export function start(root) {
   const blankState = () => ({
     ts: 0, profiles: new Map(), myCollects: new Map(), collectors: new Map(),
     buys: [], sales: [], delivTo: new Map(), delivBy: new Map(), threads: new Map(), names: {}, blocked: new Set(),
-    prefs: {role: null, seenAlertsAt: 0, readAt: {}}, wallet: {balance: 0, topups: [], payouts: [], plans: []}, subs: [], subscribers: 0, payout: null
+    prefs: {role: null, seenAlertsAt: 0, readAt: {}}, wallet: {balance: 0, topups: [], payouts: [], plans: []}, subs: [], subscribers: 0, savedCard: null, payout: null
   });
   const S = Object.assign(blankState(), {
     uid: null, me: null, ready: false, pending: 0, config: {storage: false, blobAccess: 'private'},
@@ -38,6 +38,9 @@ export function start(root) {
   const satsUsd = n => rate() ? Math.round(n / SATS * rate() * 100) : null; // cents at today's rate, or null
   const approx = n => { const c = satsUsd(n); return c == null ? '' : '≈ ' + usdC(c); };
   const card = () => S.config.stripe || ''; // Stripe's publishable key when payments are by card, '' for the demo wallet
+  const BRANDS = {visa: 'Visa', mastercard: 'Mastercard', amex: 'Amex', discover: 'Discover', diners: 'Diners Club', jcb: 'JCB', unionpay: 'UnionPay', link: 'Link'};
+  const cardName = c => c.last4 ? `${BRANDS[c.brand] || 'Card'} •••• ${c.last4}` : BRANDS[c.brand] || 'Saved card';
+  const cardExpired = c => !!c.year && new Date(c.year, c.month) <= new Date(); // good to the end of its month
   const PAYDAY = 'Friday at 3 PM Eastern';
   const net = n => Math.floor(Math.round(+n || 0) * (100 - Math.round(FEE * 100)) / 100); // seller's share, same as the server
   const usdOf = x => x.usd != null ? +x.usd : (satsUsd(x.amount) || 0) / 100; // dollar price of a payment
@@ -178,6 +181,7 @@ export function start(root) {
     const w = st.wallet || {};
     S.wallet = {balance: Math.max(0, Math.round(+w.balance || 0)), topups: Array.isArray(w.topups) ? w.topups : [], payouts: Array.isArray(w.payouts) ? w.payouts : [], plans: Array.isArray(w.plans) ? w.plans : []};
     S.subs = (Array.isArray(st.subs) ? st.subs : []).filter(x => x && (x.kind === 'plan' || x.kind === 'premium')).map(x => ({kind: x.kind, pid: x.pid ? String(x.pid) : null, period: x.period === 'week' ? 'week' : 'month', price: Math.round(+x.price || 0), usd: x.usd == null ? null : +x.usd, autoRenew: x.autoRenew === true, end: +x.end || 0, reason: typeof x.reason === 'string' ? x.reason : null, since: +x.since || 0}));
+    S.savedCard = st.savedCard && st.savedCard.id ? st.savedCard : null;
     S.payout = st.payout || null;
     S.subscribers = Math.max(0, Math.floor(+st.subscribers || 0));
     S.profiles = new Map((st.profiles || []).filter(p => p && p.id).map(p => [String(p.id), normProfile(p)]));
@@ -327,23 +331,42 @@ export function start(root) {
   }
   // Shows the card form for a payment the server has started. Returns the confirmed payment, or null.
   let PAY = null;
-  async function payByCard(pay, o) {
-    const confirm = async () => {
-      for (let i = 0; i < 4; i++) {
-        if (i) await new Promise(f => setTimeout(f, 1000 * 2 ** i));
-        try {
-          const r = await api('POST', 'payments/confirm', {paymentId: pay.paymentId});
-          if (r.state) applyState(r.state);
-          if (r.status === 'succeeded') return r;
-          if (r.status === 'processing') break;
-        } catch (e) { if (e.status === 401) { signedOut(e.message); return null; } }
-      }
-      toast('Your payment is still being processed. It’ll show here once it’s done.');
-      return null;
-    };
-    if (pay.done) return confirm();
-    PAY = openCheckout(app, {key: card(), secret: pay.clientSecret, confirm, ...o});
+  async function cardForm(o) {
+    PAY = openCheckout(app, {key: card(), ...o});
     try { return await PAY.promise; } finally { PAY = null; }
+  }
+  // Stripe has told the browser it's done. Our server checks, and this waits for its answer.
+  async function settled(path, body, late) {
+    for (let i = 0; i < 4; i++) {
+      if (i) await new Promise(f => setTimeout(f, 1000 * 2 ** i));
+      try {
+        const r = await api('POST', path, body);
+        if (r.state) applyState(r.state);
+        if (r.status === 'succeeded') return r;
+        if (r.status === 'processing') break;
+      } catch (e) { if (e.status === 401) { signedOut(e.message); return null; } }
+    }
+    toast(late);
+    return null;
+  }
+  async function payByCard(pay, o) {
+    const confirm = () => settled('payments/confirm', {paymentId: pay.paymentId}, 'Your payment is still being processed. It’ll show here once it’s done.');
+    if (pay.done) return confirm();
+    const c = S.savedCard;
+    return cardForm({secret: pay.clientSecret, confirm, saved: c && !cardExpired(c) ? {id: c.id, label: cardName(c)} : null, ...o});
+  }
+  // Saves a first card, or replaces the saved one.
+  async function updateCard() {
+    if (!canAct() || !card() || S.busy) return;
+    const had = !!S.savedCard;
+    S.busy = true; changed();
+    try {
+      const r = await mutate('card/setup', {});
+      const done = r && await cardForm({secret: r.clientSecret, title: had ? 'Update payment method' : 'Add payment method',
+        note: had ? 'This card replaces the one you saved. Your subscriptions renew on it from now on.' : 'Used when you pay and for subscription renewals. You aren’t charged now.',
+        confirm: () => settled('card/save', {setupId: r.setupId}, 'We couldn’t save that card. Try again.')});
+      if (done) toast(had ? 'Payment method updated' : 'Payment method added');
+    } finally { S.busy = false; changed(); }
   }
   const notReady = p => `<p class="note">${esc(p.name)} hasn’t finished setting up payments yet.</p>`;
   async function buyByCard(p, kind, price, extra) {
@@ -1253,7 +1276,8 @@ ${tags.length ? `<span class="lab">Interest</span><div class="wrap">${tags.map(x
     openSheet(() => {
       const r = S.prefs.role === 'collected';
       const it = (act, v, icon, a, b) => `<button class="li" data-act="${act}" data-v="${v}">${ic(icon)}<span class="t"><span class="a">${a}</span>${b ? `<span class="b">${b}</span>` : ''}</span></button>`;
-      return `<div class="grab"></div><h3>Options</h3><div class="menu">${r ? it('go', 'setup', 'user', hasProfile() ? 'Edit profile' : 'Set up profile') + it('go', 'requests', 'mark', 'Custom requests') + it('go', 'earnings', 'bank', 'Earnings') + it('plan', '', 'spark', 'Premium account', planOn() ? esc(subLine(subOf('plan'))) : 'Unlocks Available') + it('go', 'wallet', 'wallet', card() ? 'Payments' : 'Wallet') : it('go', 'wallet', 'wallet', card() ? 'Payments' : 'Wallet', card() ? 'Your subscriptions' : S.subs.some(x => x.kind === 'premium' && subActive(x)) ? 'Balance and subscriptions' : '')}${it('role', r ? 'collector' : 'collected', 'swap', r ? 'Switch to Client' : 'Switch to Provider', r ? 'Browse, pin and unlock people' : hasProfile() ? 'Your profile, posts and earnings' : 'Set up a profile and start earning')}${S.me && S.me.isAdmin ? it('go', 'admin', 'shield', 'Reports', 'Review reported profiles') : ''}${it('account', '', 'key', 'Account', S.me ? esc(S.me.email || '') : '')}${it('welcome', '', 'home', 'Show the welcome screen')}</div>`;
+      const payMethod = it('go', 'wallet', 'card', 'Payment method', S.savedCard ? esc(cardName(S.savedCard)) : 'Add a card');
+      return `<div class="grab"></div><h3>Options</h3><div class="menu">${r ? it('go', 'setup', 'user', hasProfile() ? 'Edit profile' : 'Set up profile') + it('go', 'requests', 'mark', 'Custom requests') + it('go', 'earnings', 'bank', 'Earnings') + it('plan', '', 'spark', 'Premium account', planOn() ? esc(subLine(subOf('plan'))) : 'Unlocks Available') + (card() ? payMethod : it('go', 'wallet', 'wallet', 'Wallet')) : card() ? payMethod : it('go', 'wallet', 'wallet', 'Wallet', S.subs.some(x => x.kind === 'premium' && subActive(x)) ? 'Balance and subscriptions' : '')}${it('role', r ? 'collector' : 'collected', 'swap', r ? 'Switch to Client' : 'Switch to Provider', r ? 'Browse, pin and unlock people' : hasProfile() ? 'Your profile, posts and earnings' : 'Set up a profile and start earning')}${S.me && S.me.isAdmin ? it('go', 'admin', 'shield', 'Reports', 'Review reported profiles') : ''}${it('account', '', 'key', 'Account', S.me ? esc(S.me.email || '') : '')}${it('welcome', '', 'home', 'Show the welcome screen')}</div>`;
     });
   }
   function chooseRole(v) {
@@ -1635,10 +1659,10 @@ ${content}<div style="height:16px"></div></div></div>`);
         } else if (x.k === 'plan') rows += `<button class="li" data-act="plan"><span class="th ico">${ic('spark', 20)}</span><span class="t"><span class="a">Premium account, 1 ${x.period}</span><span class="b">${fmtDT(x.at)}${x.amount ? ' · ' + money(x.amount) : ''}</span></span><span class="amt">−${usd(x.usd)}<small>Completed</small></span></button>`;
         else rows += `<div class="li"><span class="th ico">${ic('plus', 20)}</span><span class="t"><span class="a">Added bitcoin</span><span class="b">${fmtDT(x.at)}${x.usd != null ? ' · ' + money(x.amount) : ''}</span></span><span class="amt pos">+${x.usd != null ? usd(x.usd) : money(x.amount)}<small>Completed</small></span></div>`;
       }
-      paint(el, `<div class="hd"><h1>${esc((S.me && S.me.name) || 'You')}</h1><button class="ib" data-act="go" data-v="wallet" aria-label="${card() ? 'Payments' : 'Wallet'}">${ic('wallet')}</button><button class="ib" data-act="more" aria-label="More options">${ic('more')}</button></div>
+      paint(el, `<div class="hd"><h1>${esc((S.me && S.me.name) || 'You')}</h1><button class="ib" data-act="go" data-v="wallet" aria-label="${card() ? 'Payment method' : 'Wallet'}">${ic(card() ? 'card' : 'wallet')}</button><button class="ib" data-act="more" aria-label="More options">${ic('more')}</button></div>
 <div class="scr"><p class="sm mut pad16" style="margin:-4px 0 14px">Client since ${fmtMonth(first)}</p>
 <div class="card"><div class="spl"><div><div class="lab">Spent this month</div><div class="big">${usd(spentM)}</div></div><button class="btn gh" data-act="tab" data-v="collection">View pinned</button></div><div class="kv"><div><b>${cols.length}</b><span>Pinned, free</span></div><div><b>${buys.length}</b><span>Purchases</span></div><div><b>${usd(spentAll)}</b><span>All-time spend</span></div></div></div>
-<button class="rowb" data-act="go" data-v="wallet">${ic('wallet')}${card() ? '<span>Payments and subscriptions</span>' : `<span>Wallet balance</span><b>${money(S.wallet.balance)}</b>${rate() ? `<span class="sm mut" style="flex:none">${approx(S.wallet.balance)}</span>` : ''}`}${ic('chev', 18)}</button>
+<button class="rowb" data-act="go" data-v="wallet">${ic(card() ? 'card' : 'wallet')}${card() ? `<span>Payment method</span><span class="sm mut" style="flex:none">${S.savedCard ? esc(cardName(S.savedCard)) : 'Add a card'}</span>` : `<span>Wallet balance</span><b>${money(S.wallet.balance)}</b>${rate() ? `<span class="sm mut" style="flex:none">${approx(S.wallet.balance)}</span>` : ''}`}${ic('chev', 18)}</button>
 <div class="hd2"><h2>Transaction history</h2></div>
 <div class="segc">${['All', 'Premium', 'Messages', 'Custom', ...(card() ? [] : ['Top-ups'])].map(x => `<button class="sc${x === f ? ' on' : ''}" data-act="set" data-v="${x}">${x}</button>`).join('')}</div>
 ${rows || '<p class="mut pad">No transactions yet. Pinning is free; subscriptions, paid messages and custom requests show up here.</p>'}<div style="height:20px"></div></div>${navHtml('me')}`);
@@ -1649,19 +1673,23 @@ ${rows || '<p class="mut pad">No transactions yet. Pinning is free; subscription
 
   V.wallet = el => {
     let amt = TOPUPS[1]; // dollars of bitcoin, in cents
+    const cardBox = () => {
+      const c = S.savedCard, exp = c && c.year ? `${cardExpired(c) ? 'Expired' : 'Expires'} ${String(c.month).padStart(2, '0')}/${c.year}` : '';
+      return `<div class="card"><div>${c ? `<div class="lab">Saved card</div><div class="big">${esc(cardName(c))}</div>${exp ? `<div class="sm ${cardExpired(c) ? 'err' : 'mut'}">${exp}</div>` : ''}` : '<div class="lab">No card saved</div><div class="sm mut">Save a card to check out faster and keep subscriptions renewing.</div>'}</div><button class="btn pri wide" data-act="cardset"${S.busy ? ' disabled' : ''}>${c ? 'Update payment method' : 'Add payment method'}</button></div>`;
+    };
     const render = () => {
       const ms = monthStart(), spent = myBuys().filter(x => x.at >= ms && !x.refunded).reduce((s, x) => s + usdOf(x), 0) + S.wallet.plans.filter(x => x.at >= ms).reduce((s, x) => s + usdOf(x), 0);
       const subs = [...S.subs].sort((a, b) => subActive(b) - subActive(a) || b.end - a.end).slice(0, 30);
       const subRow = x => x.kind === 'plan'
         ? `<button class="li" data-act="plan"><span class="th ico">${ic('spark', 20)}</span><span class="t"><span class="a">Premium account</span><span class="b">${esc(subLine(x))}</span></span><span class="amt">${usd(x.usd)}<small>per ${x.period}</small></span></button>`
         : `<button class="li" data-act="subman" data-pid="${esc(x.pid)}"><span class="th">${thumbOf(x.pid)}</span><span class="t"><span class="a">${esc(nameOf(x.pid))}’s premium</span><span class="b">${esc(subLine(x))}</span></span><span class="amt">${x.usd != null ? usd(x.usd) : money(x.price)}<small>per month</small></span></button>`;
-      paint(el, `<div class="hd bk"><button class="ib" data-act="back" aria-label="Back">${ic('back')}</button><h1>${card() ? 'Payments' : 'Wallet'}</h1></div><div class="scr">
-${card() ? '' : `<div class="card"><div><div class="lab">Balance</div><div class="big">${money(S.wallet.balance)}</div>${rate() ? `<div class="sm mut">${approx(S.wallet.balance)} at ${usd(Math.round(rate()))} per BTC</div>` : ''}</div>${rate()
+      paint(el, `<div class="hd bk"><button class="ib" data-act="back" aria-label="Back">${ic('back')}</button><h1>${card() ? 'Payment method' : 'Wallet'}</h1></div><div class="scr">
+${card() ? cardBox() : `<div class="card"><div><div class="lab">Balance</div><div class="big">${money(S.wallet.balance)}</div>${rate() ? `<div class="sm mut">${approx(S.wallet.balance)} at ${usd(Math.round(rate()))} per BTC</div>` : ''}</div>${rate()
   ? `<div class="amts">${TOPUPS.map(c => `<button class="sc${c === amt ? ' on' : ''}" data-act="set" data-v="${c}">${usdC(c)}</button>`).join('')}</div><button class="btn pri wide" data-act="topusd" data-v="${amt}">Add ${usdC(amt)} of bitcoin</button>`
   : `<p class="sm mut">We can’t get the bitcoin price right now, so dollar top-ups are paused.</p><button class="btn pri wide" data-act="topup" data-v="${TOPUP_BTC}">Add ${money(TOPUP_BTC)}</button>`}</div>
 <p class="fine pad16" style="margin-top:10px">Prices are in dollars and paid in bitcoin at the live rate. Demo wallet: no bitcoin is sent and nothing real moves. Balances hold up to ${money(WALLET_CAP)}${rate() ? ` (${approx(WALLET_CAP)})` : ''}.</p>
 <div class="sec-t">Payment method</div><div class="rowb">${ic('wallet')}<span>Demo bitcoin wallet</span><span class="sm mut" style="flex:none">Default</span></div>`}
-${subs.length ? `<div class="sec-t">Subscriptions</div>${subs.map(subRow).join('')}<p class="fine pad16" style="margin-top:6px">${card() ? 'Subscriptions renew on the card you last subscribed with. If the payment fails, the subscription ends.' : 'Subscriptions renew from this balance. If it’s short at renewal, the subscription ends.'}</p>` : ''}
+${subs.length ? `<div class="sec-t">Subscriptions</div>${subs.map(subRow).join('')}<p class="fine pad16" style="margin-top:6px">${card() ? 'Subscriptions renew on your saved card. Subscribing with another card saves that one instead. If a payment fails, the subscription ends.' : 'Subscriptions renew from this balance. If it’s short at renewal, the subscription ends.'}</p>` : ''}
 <div class="sec-t">This month</div><div class="rowb">${ic('mark')}<span>Spent on subscriptions, unlocks and requests</span><b>${usd(spent)}</b></div>
 <button class="rowb" data-act="tab" data-v="me">${ic('chat')}<span>Transaction history</span>${ic('chev', 18)}</button><div style="height:20px"></div></div>${navHtml('me')}`);
     };
@@ -2050,6 +2078,7 @@ ${by ? `<button class="rowb" data-act="payouts">${ic('bank')}<span>Payouts</span
     psub: () => planSubscribe(),
     subman: t => openSub(t.dataset.pid),
     subrenew: t => setRenewal(t.dataset.k, t.dataset.pid || null, t.dataset.on === '1'),
+    cardset: () => updateCard(),
     payouts: () => openPayouts(),
     payoutgo: () => { if (sheet && sheet.st) return payoutCall(sheet.st, 'payouts/setup'); },
     payoutsave: () => payoutSave(),

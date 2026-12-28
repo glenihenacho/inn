@@ -13,9 +13,16 @@ const problems = [];
 const post = (path, body) => fetch(STRIPE + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 const FAKE = `window.Stripe = () => ({
   elements: ({ clientSecret }) => { window.__secret = clientSecret; return { create: () => { const on = {}; return { on: (k, f) => { on[k] = f; }, mount: (el) => { el.innerHTML = '<input id="fake-card" aria-label="Card number">'; setTimeout(() => on.ready && on.ready(), 50); } }; } }; },
-  confirmPayment: async () => {
-    if (document.querySelector('#fake-card').value === 'decline') return { error: { message: 'Your card was declined.' } };
-    await window.__pay(window.__secret.split('_secret')[0]);
+  confirmPayment: async ({ elements, clientSecret, confirmParams }) => {
+    if (!elements === !confirmParams.payment_method) throw new Error('pass either the form or a saved card');
+    if (elements && document.querySelector('#fake-card').value === 'decline') return { error: { message: 'Your card was declined.' } };
+    await window.__pay((clientSecret || window.__secret).split('_secret')[0], confirmParams.payment_method);
+    return {};
+  },
+  confirmSetup: async () => {
+    const n = document.querySelector('#fake-card').value;
+    if (n === 'decline') return { error: { message: 'Your card was declined.' } };
+    await window.__save(window.__secret.split('_secret')[0], n.slice(-4));
     return {};
   },
   createToken: async (type, d) => /^\\d{9}$/.test(d.routing_number) ? { token: { id: 'btok_ui_' + Math.random().toString(36).slice(2) } } : { error: { message: 'Routing number must have 9 digits.' } },
@@ -40,7 +47,8 @@ async function user(browser, name) {
   const [k, ...v] = cookie.split('=');
   await ctx.addCookies([{ name: k, value: v.join('='), url: BASE }]);
   await ctx.route('https://js.stripe.com/**', (r) => r.fulfill({ contentType: 'text/javascript', body: FAKE }));
-  await ctx.exposeFunction('__pay', async (id) => { await post('/__pay', { id }); });
+  await ctx.exposeFunction('__pay', async (id, pm) => { await post('/__pay', { id, pm }); });
+  await ctx.exposeFunction('__save', async (id, last4) => { await post('/__save', { id, last4 }); });
   const page = await ctx.newPage();
   page.on('pageerror', (e) => problems.push(`${name}: ${e.message}`));
   page.on('response', (r) => { if (r.url().startsWith(BASE + '/api/') && r.status() >= 500) problems.push(`${name}: ${r.status()} ${r.url()}`); });
@@ -142,9 +150,71 @@ const shot = (page, name) => page.screenshot({ path: path.join(SHOTS, name + '.p
       await c.locator('nav.tabs [data-v="me"]').click();
       await c.locator('.li').filter({ hasText: '−$50' }).waitFor();
       await c.locator('.rowb[data-v="wallet"]').click();
-      await c.locator('h1').filter({ hasText: 'Payments' }).waitFor();
+      await c.locator('h1').filter({ hasText: 'Payment method' }).waitFor();
       await shot(c, 'stripe-6-payments');
       for (const x of [p, c]) { const t = await x.locator('.view').last().innerText(); if (/bitcoin|₿|BTC|demo|withdraw/i.test(t)) throw new Error('old wording: ' + t.slice(0, 300)); }
+    });
+    await step('Client adds a payment method from Options', async () => {
+      await c.locator('[data-act="back"]').first().click();
+      const row = c.locator('.rowb[data-v="wallet"]');
+      if (!/^Payment method\s+Add a card$/.test((await row.innerText()).trim())) throw new Error('Me says: ' + await row.innerText());
+      await c.locator('[data-act="more"]').first().click();
+      await c.waitForTimeout(300);
+      await shot(c, 'stripe-7-options');
+      await c.locator('.menu .li').filter({ hasText: 'Payment method' }).filter({ hasText: 'Add a card' }).click();
+      await c.getByRole('button', { name: 'Add payment method' }).click();
+      await c.locator('#fake-card').fill('decline');
+      await c.waitForTimeout(300);
+      await shot(c, 'stripe-8-add-card');
+      await c.getByRole('button', { name: 'Save card' }).click();
+      await c.locator('.err').filter({ hasText: 'declined' }).waitFor();
+      await c.locator('#fake-card').fill('4000000000001111');
+      await c.getByRole('button', { name: 'Save card' }).click();
+      await c.locator('.card .big').filter({ hasText: 'Visa •••• 1111' }).waitFor();
+      await c.getByText('Expires 04/2031').waitFor();
+    });
+    await step('And updates it, or backs out', async () => {
+      await c.getByRole('button', { name: 'Update payment method' }).click();
+      await c.locator('#fake-card').waitFor();
+      await c.locator('.sheet .gh').click();
+      await c.locator('.card .big').filter({ hasText: '1111' }).waitFor();
+      await c.getByRole('button', { name: 'Update payment method' }).click();
+      await c.locator('#fake-card').fill('4000000000002222');
+      await c.getByRole('button', { name: 'Save card' }).click();
+      await c.locator('.card .big').filter({ hasText: 'Visa •••• 2222' }).waitFor();
+      await shot(c, 'stripe-9-payment-method');
+      await c.locator('[data-act="back"]').first().click();
+      await c.locator('.rowb[data-v="wallet"]').filter({ hasText: 'Visa •••• 2222' }).waitFor();
+      await shot(c, 'stripe-10-me');
+    });
+    await step('Checkout offers the saved card, and another one', async () => {
+      await openCustom();
+      await c.locator('#cnote').fill('Another sunset photo');
+      await c.locator('[data-act="creq"]').click();
+      await c.locator('.pel').filter({ hasText: 'Visa •••• 2222' }).waitFor();
+      await c.waitForTimeout(300);
+      await shot(c, 'stripe-11-saved-checkout');
+      await c.getByRole('button', { name: 'Use another card' }).click();
+      await c.locator('#fake-card').waitFor();
+      await c.locator('.pel .spin').waitFor({ state: 'detached' });
+      await c.keyboard.press('Escape');
+      await c.locator('[data-act="creq"]:not([disabled])').click();
+      await c.getByRole('button', { name: 'Pay $50' }).click();
+      await c.locator('.sheet').filter({ hasText: 'Request sent' }).waitFor();
+    });
+    await step('Subscriptions are listed under the saved card', async () => {
+      await c.locator('.sheet .pri').click();
+      await c.locator('[data-act="set"][data-v="Premium"]').first().click();
+      await c.locator('[data-act="buy"][data-k="premium"]').first().click();
+      await c.locator('[data-act="pay"]').click();
+      await c.getByRole('button', { name: 'Pay $10' }).click();
+      await c.locator('.sheet').filter({ hasText: 'You’re subscribed' }).waitFor();
+      await c.goto(BASE);
+      await c.locator('nav.tabs [data-v="me"]').click();
+      await c.locator('.rowb[data-v="wallet"]').click();
+      await c.locator('.li').filter({ hasText: 'Remy’s premium' }).waitFor();
+      await c.locator('.card .big').filter({ hasText: 'Visa •••• 2222' }).waitFor();
+      await shot(c, 'stripe-12-with-subscription');
     });
     if (problems.length) throw new Error(problems.join('\n'));
     console.log('\nAll card screens passed');

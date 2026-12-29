@@ -747,11 +747,11 @@ export function start(root) {
   }
   function back() {
     if (cur && cur.under) { const h = hist[hist.length - 1]; if (h && h.name === cur.under.name) hist.pop(); sink(); return; }
-    const h = hist.pop(); if (h) show(h.name, h.params); else if (S.uid) goTab('home'); else show('welcome');
+    const h = hist.pop(); if (h) show(h.name, h.params); else goTab('home');
   }
   function goTab(v) {
     hist.length = 0;
-    if (!S.uid) { show('welcome'); return; }
+    if (!S.uid) { show('auth'); return; }
     if (v === 'home') { if (S.prefs.role === 'collected') show('dash'); else show(S.feedTab === 'collected' ? 'collection' : 'feed', {tab: S.feedTab}); }
     else if (v === 'me') show(S.prefs.role === 'collected' ? 'cme' : 'me');
     else if (V[v]) show(v);
@@ -1282,7 +1282,6 @@ ${tags.length ? `<span class="lab">Interest</span><div class="wrap">${tags.map(x
   }
   function chooseRole(v) {
     if (v !== 'collector' && v !== 'collected') return;
-    if (!S.uid) { go('auth', {role: v}); return; }
     setPrefs({role: v}); hist.length = 0;
     if (v === 'collected') show(hasProfile() ? 'cme' : 'setup'); else show('feed', {tab: 'explore'});
   }
@@ -1342,28 +1341,30 @@ ${tags.length ? `<span class="lab">Interest</span><div class="wrap">${tags.map(x
   }
 
   // ---- views ------------------------------------------------------------------------------------------------
+  // Choosing a side. Only shown once signed in: a new account lands here, and Options opens it to switch.
   V.welcome = el => {
     el.innerHTML = `<div class="wel"><div class="wp">
 <h1 class="brand">Welcome</h1><p class="lede">Full-screen profiles, one person at a time. Choose who you want to meet.</p>
 <button class="choice a" data-act="role" data-v="collected">${ic('image', 26)}<span class="ct"><b>Provider</b><small>Post media, earn, and have fun.</small></span>${ic('chev', 20)}</button>
 <button class="choice b" data-act="role" data-v="collector">${ic('dollar', 26)}<span class="ct"><b>Client</b><small>Browse people and unlock what you love.</small></span>${ic('chev', 20)}</button>
-${S.uid ? '<p class="fine">You can switch sides any time.</p>' : `<p class="fine ctr">Already have an account? <button class="lk2" data-act="signin">Sign in</button></p>`}
+<p class="fine">You can switch sides any time.</p>
 <p class="fine ctr legal"><a href="/terms" target="_blank" rel="noopener">Terms</a> · <a href="/privacy" target="_blank" rel="noopener">Privacy</a> · 18+ only</p></div></div>`;
     return {};
   };
 
-  V.auth = (el, prm) => {
+  // Email sign-in: the first screen for anyone signed out.
+  V.auth = el => {
     const st = {step: 'email', email: '', code: '', busy: false, sentAt: 0};
     const LEGAL = 'I’m 18 or older and I agree to the <a href="/terms" target="_blank" rel="noopener">Terms</a> and <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.';
     const render = () => {
       const title = st.step === 'name' ? 'Create your account' : 'Sign in';
       const body = st.step === 'email'
-        ? `<p class="sm mut">innuendo.cc is for approved members with a verified identity. Enter the email from your membership application and we’ll send you a 6-digit code.</p><label class="fld" for="a-email">Email<input id="a-email" type="email" autocomplete="email" inputmode="email" autocapitalize="off" spellcheck="false" maxlength="254" value="${esc(st.email)}"></label>`
+        ? `<p class="sm mut">innuendo.cc is for approved members with a verified identity. Enter the email from your membership application and we’ll send you a 6-digit code.</p><label class="fld" for="a-email">Email<input id="a-email" type="email" autocomplete="email" inputmode="email" autocapitalize="off" spellcheck="false" maxlength="254" value="${esc(st.email)}"></label><p class="fine ctr legal"><a href="/terms" target="_blank" rel="noopener">Terms</a> · <a href="/privacy" target="_blank" rel="noopener">Privacy</a> · 18+ only</p>`
         : st.step === 'code'
           ? `<p class="sm mut">If <b style="color:var(--ink)">${esc(st.email)}</b> belongs to an approved member with a verified identity, we’ve sent it a code. It expires in 10 minutes.</p><label class="fld" for="a-code">6-digit code<input id="a-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]*" placeholder="123456" value="${esc(st.code)}"></label><div class="wrap"><button type="button" class="lk2" data-s="resend">Send a new code</button><button type="button" class="lk2" data-s="change">Use a different email</button></div>`
-          : `<p class="sm mut">${prm.role === 'collected' ? 'Last step. Next, you’ll set up your profile.' : 'Last step. Pinning people is always free.'}</p><label class="fld" for="a-name">Your name<input id="a-name" maxlength="40" autocomplete="name"></label><label class="chk" for="a-adult"><input type="checkbox" id="a-adult"><span>${LEGAL}</span></label>`;
+          : `<p class="sm mut">Next, you’ll choose whether to join as a provider or a client.</p><label class="fld" for="a-name">Your name<input id="a-name" maxlength="40" autocomplete="name"></label><label class="chk" for="a-adult"><input type="checkbox" id="a-adult"><span>${LEGAL}</span></label><div class="wrap"><button type="button" class="lk2" data-s="change">Use a different email</button></div>`;
       const label = st.step === 'email' ? 'Send code' : st.step === 'code' ? 'Continue' : 'Create account';
-      el.innerHTML = `<div class="hd bk"><button class="ib" data-act="back" aria-label="Back">${ic('back')}</button><h1>${title}</h1></div>
+      el.innerHTML = `<div class="hd"><h1>${title}</h1></div>
 <form class="scr form" id="af" novalidate><section>${body}</section><p class="err" id="aerr" role="alert"></p></form>
 <div class="foot"><button class="btn pri wide" type="submit" form="af" id="asub">${label}</button></div>`;
       const f = el.querySelector(st.step === 'email' ? '#a-email' : st.step === 'code' ? '#a-code' : '#a-name');
@@ -1380,10 +1381,10 @@ ${S.uid ? '<p class="fine">You can switch sides any time.</p>' : `<p class="fine
     const verify = async extra => {
       busy(true, extra ? 'Creating account…' : 'Checking…');
       try {
-        const r = await api('POST', 'auth/verify', {email: st.email, code: st.code, role: prm.role || null, ...(extra || {})});
+        const r = await api('POST', 'auth/verify', {email: st.email, code: st.code, ...(extra || {})});
         if (r.signupRequired) { st.busy = false; st.step = 'name'; render(); return; }
         applyState(r.state, true);
-        enterApp(extra ? prm.role : null);
+        enterApp();
       } catch (x) {
         if (x.code === 'code_expired' || x.code === 'too_many_attempts') { st.busy = false; st.step = 'code'; st.code = ''; render(); }
         busy(false, extra ? 'Create account' : 'Continue'); setErr(x.message);
@@ -2085,7 +2086,6 @@ ${by ? `<button class="rowb" data-act="payouts">${ic('bank')}<span>Payouts</span
     payoutbank: () => { if (sheet && sheet.st) { sheet.st.bank = true; drawSheet(); } },
     withdraw: () => { if (cur && cur.api.withdraw) cur.api.withdraw(); },
     welcome: () => { hist.length = 0; show('welcome'); },
-    signin: () => go('auth', {}),
     person: t => openPerson(t.dataset.uid),
     report: t => openReport(t.dataset.uid),
     block: t => openBlock(t.dataset.uid),
@@ -2113,11 +2113,10 @@ ${by ? `<button class="rowb" data-act="payouts">${ic('bank')}<span>Payouts</span
   document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (PAY) PAY.close(); else if (VW) closeViewer(); else if (sheet) closeSheet(); else if (cur && cur.under) back(); } });
 
   function status(h) { closeSheet(); closeViewer(); if (cur) { unmount(cur.under); unmount(cur); } [...app.querySelectorAll('.view')].forEach(x => x.remove()); const el = document.createElement('div'); el.className = 'view'; el.innerHTML = `<div class="msg">${h}</div>`; app.prepend(el); cur = null; }
-  function enterApp(role) {
+  function enterApp() {
     S.ready = true;
     hist.length = 0;
-    if (role === 'collected' && !hasProfile()) show('setup');
-    else if (!S.prefs.role) show('welcome');
+    if (!S.prefs.role) show('welcome');
     else goTab('home');
     schedule();
   }
@@ -2125,7 +2124,7 @@ ${by ? `<button class="rowb" data-act="payouts">${ic('bank')}<span>Payouts</span
     clearTimeout(pollT);
     Object.assign(S, blankState(), {uid: null, me: null, ready: false, pending: 0, busy: false, lastBuy: null, mIdx: {}, filter: {tag: '', custom: false, free: false}, feedTab: 'explore'});
     hist.length = 0;
-    show('welcome');
+    show('auth');
     if (message) toast(message);
   }
   async function boot() {

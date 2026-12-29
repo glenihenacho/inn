@@ -109,8 +109,8 @@ async function codeSignIn(page, email, name) {
 }
 async function signup(page, role, name, email) {
   await page.goto(BASE);
-  await page.locator(`button.choice[data-v="${role === 'collected' ? 'collected' : 'collector'}"]`).click();
   await codeSignIn(page, email, name);
+  await page.locator(`button.choice[data-v="${role === 'collected' ? 'collected' : 'collector'}"]`).click();
 }
 
 (async () => {
@@ -129,15 +129,13 @@ async function signup(page, role, name, email) {
   let aId = '';
 
   try {
-    await step('welcome screen renders', async () => {
+    await step('signed-out visitors get the email sign-in first, not the welcome screen', async () => {
       await A.goto(BASE);
-      await A.locator('h1.brand', { hasText: 'Welcome' }).waitFor();
-      same((await A.locator('.wp .lede').textContent()), 'Full-screen profiles, one person at a time. Choose who you want to meet.');
-      same((await A.locator('button.choice .ct').allInnerTexts()).join(' | '), 'Provider Post media, earn, and have fun. | Client Browse people and unlock what you love.');
-      same((await A.locator('button.choice').evaluateAll(bs => bs.map(b => b.dataset.v))).join(), 'collected,collector');
-      same(await A.locator('.wel :is(svg, img, video):not(button svg)').count(), '0'); // no media preview
+      await A.locator('h1', { hasText: 'Sign in' }).waitFor();
+      await A.locator('#a-email').waitFor();
+      same(await A.locator('button.choice, [data-act="back"]').count(), '0');
       await A.locator('.legal a[href="/terms"]').waitFor();
-      await shot(A, '01-welcome');
+      await shot(A, '01-sign-in');
     });
 
     await step('terms and privacy pages load', async () => {
@@ -150,8 +148,20 @@ async function signup(page, role, name, email) {
       await p.close();
     });
 
-    await step('creator signs up (18+ required) and lands on setup', async () => {
-      await signup(A, 'collected', 'Ava Creator', `ava${run}@example.test`);
+    await step('creator signs up (18+ required) and then sees the welcome screen', async () => {
+      await A.goto(BASE);
+      await codeSignIn(A, `ava${run}@example.test`, 'Ava Creator');
+      await A.locator('h1.brand', { hasText: 'Welcome' }).waitFor();
+      same((await A.locator('.wp .lede').textContent()), 'Full-screen profiles, one person at a time. Choose who you want to meet.');
+      same((await A.locator('button.choice .ct').allInnerTexts()).join(' | '), 'Provider Post media, earn, and have fun. | Client Browse people and unlock what you love.');
+      same((await A.locator('button.choice').evaluateAll(bs => bs.map(b => b.dataset.v))).join(), 'collected,collector');
+      same(await A.locator('.wel :is(svg, img, video):not(button svg)').count(), '0'); // no media preview
+      await shot(A, '01b-welcome');
+    });
+
+    await step('leaving before choosing a side comes back to the welcome screen; provider goes to setup', async () => {
+      await A.reload();
+      await A.locator('button.choice[data-v="collected"]').click();
       await A.locator('h1', { hasText: 'Set up your profile' }).waitFor();
     });
 
@@ -652,8 +662,7 @@ async function signup(page, role, name, email) {
       try {
         await T.clock.setFixedTime(new Date(Date.now() + 10 * 864e5));
         await T.goto(BASE);
-        await T.locator('[data-act="signin"]').click();
-        await codeSignIn(T, `ava${run}@example.test`);
+          await codeSignIn(T, `ava${run}@example.test`);
         await T.locator('.hd.dash').waitFor();
         await T.locator('.dsh .sc[data-v="week"]').click();
         await T.locator('.dsh p', { hasText: 'No purchases this week.' }).waitFor();
@@ -733,7 +742,6 @@ async function signup(page, role, name, email) {
 
     await step('moderator reviews and dismisses the report', async () => {
       await M.goto(BASE);
-      await M.locator('[data-act="signin"]').click();
       await M.locator('#a-email').fill('admin@example.test');
       await M.locator('#asub').click();
       await M.locator('#a-code').waitFor();
@@ -826,9 +834,8 @@ async function signup(page, role, name, email) {
       await B.locator('[data-act="more"]').first().click();
       await B.locator('.sheet [data-act="account"]').click();
       await B.locator('.sheet [data-act="signout"]').click();
-      await B.locator('h1.brand').waitFor();
+      await B.locator('#a-email').waitFor();
       await B.reload();
-      await B.locator('[data-act="signin"]').click();
       await B.locator('#a-email').fill(`ben${run}@example.test`);
       await B.locator('#asub').click();
       await B.locator('#a-code').waitFor();
@@ -864,9 +871,9 @@ async function signup(page, role, name, email) {
       await B.locator('#dconf').fill('DELETE');
       await B.locator('#dgo').click();
       await toast(B, /deleted/);
-      await B.locator('h1.brand').waitFor();
+      await B.locator('#a-email').waitFor();
       await B.reload();
-      await B.locator('h1.brand').waitFor();
+      await B.locator('#a-email').waitFor();
     });
 
     await step('on notched phones media runs behind the status bar, controls stay clear', async () => {

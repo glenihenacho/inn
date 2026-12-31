@@ -6,6 +6,7 @@ import { paymentsOpen } from '../../../../src/server/golive.js';
 import { payProviders } from '../../../../src/server/payments.js';
 import { renewDue } from '../../../../src/server/subscriptions.js';
 import { retryEvents } from '../../../../src/server/webhooks.js';
+import { catchUpMembers } from '../../../../src/server/membership.js';
 
 // Called by the schedules in vercel.json, which send CRON_SECRET.
 export const runtime = 'nodejs';
@@ -17,10 +18,15 @@ const digest = (s) => crypto.createHash('sha256').update(s).digest();
 export async function GET(req, ctx) {
   const secret = process.env.CRON_SECRET;
   if (!secret || !crypto.timingSafeEqual(digest(req.headers.get('authorization') || ''), digest(`Bearer ${secret}`))) return json({ error: 'unauthorized' }, 401);
+  const { job } = await ctx.params;
+  if (job === 'members') {
+    await catchUpMembers();
+    console.log('[membership] asked closedcaptions.vip to catch up');
+    return json({ ok: true });
+  }
   if (!stripeOn()) return json({ ok: true, skipped: true });
   await ensureSchema();
   if (!(await paymentsOpen())) return json({ ok: true, skipped: true });
-  const { job } = await ctx.params;
   await retryEvents();
   if (job === 'renewals') return json({ ok: true, renewed: await renewDue({ limit: 500 }) });
   if (job === 'payouts') {

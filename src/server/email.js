@@ -72,14 +72,14 @@ export function welcome(to) {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark">
 <meta name="supported-color-schemes" content="dark">
-<title>Welcome to innuendo.cc</title>
+<title>You’re in</title>
 </head>
 <body style="margin:0;padding:0;background:#000000">
 <div style="display:none;max-height:0;overflow:hidden">You’re a verified member. Sign in to get started.</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#000000" style="background:#000000"><tr><td align="center" style="padding:32px 12px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#0b0b0d" style="max-width:480px;background:#0b0b0d;border:1px solid #26262c;border-radius:20px"><tr><td style="padding:36px 28px 22px">
-<p style="margin:0 0 30px;${font};font-size:18px;font-weight:700;color:#f6f6f7">innuendo<span style="color:#2fd67b">.cc</span></p>
-<h1 style="margin:0 0 18px;${font};font-size:34px;line-height:1.1;font-weight:700;letter-spacing:-.5px;color:#f6f6f7">Welcome. You’re in.</h1>
+<p style="margin:0 0 30px;${font};font-size:18px;font-weight:700;color:#f6f6f7">INNUENDO.CC</p>
+<h1 style="margin:0 0 18px;${font};font-size:34px;line-height:1.1;font-weight:700;letter-spacing:-.5px;color:#f6f6f7">Welcome.</h1>
 ${p(esc(intro))}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:8px 0 26px"><tr><td align="center" bgcolor="#ffffff" style="border-radius:14px;background:#ffffff"><a href="${SITE}" style="display:block;padding:16px 24px;${font};font-size:16px;line-height:1.2;font-weight:700;color:#0b0b0d;text-decoration:none">Sign in</a></td></tr></table>
 ${p(`${esc(how[0])}<b style="color:#f6f6f7">${esc(to)}</b>${esc(how[1])}`)}
@@ -89,7 +89,7 @@ ${p(esc(next))}
 </td></tr></table>
 </body>
 </html>`;
-  return { subject: 'Welcome to innuendo.cc', text, html };
+  return { subject: 'You’re in', text, html };
 }
 
 /** Resend sends once per idempotency key within a day, so asking twice doesn't email someone twice. */

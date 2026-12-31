@@ -115,7 +115,8 @@ const server = http.createServer(async (req, res) => {
     }
     // closedcaptions.vip's membership check: everyone is a member except "stranger" addresses, and it fails for "outage" ones.
     if (url.pathname === '/member' && req.method === 'POST') {
-      const { email } = JSON.parse((await readBody(req)).toString() || '{}');
+      const { email, catchUp } = JSON.parse((await readBody(req)).toString() || '{}');
+      if (catchUp) return send(res, 202, { ok: true });
       return /outage/.test(email) ? send(res, 502, { error: 'unavailable' }) : send(res, 200, { member: !/stranger/.test(email) });
     }
     if (url.pathname === '/__emails') {

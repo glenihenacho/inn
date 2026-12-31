@@ -141,6 +141,14 @@ async function main() {
   r = await anon.post('auth/request-code', { email: `outage${run}@example.test` });
   check('no answer about membership: no code', r.status === 502 && r.data.error.code === 'membership_unavailable' && !(await lastCode(`outage${run}@example.test`)), r);
 
+  // --- the welcome email: only closedcaptions.vip can ask for one (tests/welcome.test.mjs covers the rest)
+  const we = `welcome${run}@example.test`;
+  for (const headers of [{}, { authorization: 'Bearer abc' }]) {
+    r = await anon.post('members/welcome', { email: we }, headers);
+    check('nobody else can send a welcome', r.status === 401 && r.data.error.code === 'unauthorized', r);
+  }
+  check('so none is sent', !(await (await fetch(MOCK + '/__emails?to=' + encodeURIComponent(we))).json()).length);
+
   r = await anon.get('nope');
   check('unknown route 404', r.status === 404, r);
 

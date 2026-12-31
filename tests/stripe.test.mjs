@@ -184,6 +184,7 @@ async function main() {
 
   // --- Friday
   eq('cron needs the secret', (await cron('payouts', 'nope')).status, 401);
+  eq('and so does the members check', [(await cron('members', 'nope')).status, (await cron('members')).data], [401, { ok: true }]);
   r = await cron('payouts');
   eq('uncleared funds aren’t sent', [r.data.paid, (await calls('/v1/transfers')).filter((c) => c.body.destination === acct).length], [0, 0]);
   await mock('/__set', { cleared: true });

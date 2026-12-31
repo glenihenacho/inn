@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { q, tx, hasDatabase } from './db.js';
-import { sendLoginCode, emailConfigured } from './email.js';
-import { isMember } from './membership.js';
+import { sendLoginCode, sendWelcome, emailConfigured } from './email.js';
+import { isMember, requireClosedCaptions } from './membership.js';
 import { ensureSchema } from './schema.js';
 import { HttpError, bad, json, readJson, checkOrigin, clientIp, background } from './http.js';
 import {
@@ -205,6 +205,14 @@ async function sendCode(email) {
     throw e;
   }
 }
+
+// closedcaptions.vip calls this when an application succeeds: the person is approved and their identity is verified.
+// Nothing is saved here. Their account starts when they sign in.
+route('POST', 'members/welcome', async (req, _p, body) => {
+  await requireClosedCaptions(req);
+  await sendWelcome(normEmail(body.email));
+  return json({ ok: true });
+});
 
 route('POST', 'auth/verify', async (req, _p, body) => {
   const ip = clientIp(req);

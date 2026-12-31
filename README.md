@@ -21,6 +21,12 @@ Only approved closedcaptions.vip applicants whose identity Stripe has verified, 
 
 Before sending a code, `src/server/membership.js` asks `https://www.closedcaptions.vip/api/member`. Vercel signs that request for this project (OIDC), so there's no key to set up. Keep **Settings → Security → Secure Backend Access with OIDC Federation** on. If the check can't be made, nobody gets a code. Everyone else sees the same reply as a member, so the sign-in page never reveals who is one.
 
+### Welcome email
+
+When an application succeeds, closedcaptions.vip calls `POST /api/members/welcome` with the member's email address, and this site emails them a prompt to sign in (`welcome` in `src/server/email.js`). Only the closedcaptions.vip project in production can call it; its IDs are in `src/server/membership.js`. Every day `/api/cron/members` asks closedcaptions.vip to look for anyone it missed. That needs `CRON_SECRET`, like the other scheduled jobs.
+
+### Previews
+
 closedcaptions.vip only answers production, so nobody can sign in on preview deployments. Membership is checked when a code is requested, not on every visit: someone already signed in stays signed in until they sign out or their session runs out.
 
 ## Setup on Vercel
@@ -66,7 +72,7 @@ The Vercel project is connected to this repository. Every push to `main` builds 
 
 ## Tests
 
-With local Postgres and the mock Blob server (`node tests/mock-blob.mjs`):
+`node tests/welcome.test.mjs` needs nothing running. For the rest, with local Postgres and the mock Blob server (`node tests/mock-blob.mjs`):
 
 ```bash
 NEXT_PUBLIC_VERCEL_BLOB_API_URL=http://127.0.0.1:4555/api/blob npx next build

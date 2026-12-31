@@ -45,7 +45,7 @@ await sendWelcome('jane@example.test');
 await sendWelcome('jane@example.test');
 await sendWelcome('sam@example.test');
 const [a, b, c] = sent;
-eq('sent to the member', [a.body.to, a.body.subject], [['jane@example.test'], 'Welcome to innuendo.cc']);
+eq('sent to the member', [a.body.to, a.body.subject], [['jane@example.test'], 'You’re in']);
 eq('links to sign in', [a.body.html.includes('href="https://www.innuendo.cc"'), a.body.text.includes('https://www.innuendo.cc'), a.body.html.includes('jane@example.test')], [true, true, true]);
 eq('Resend can tell a repeat from a new one', [a.headers['idempotency-key'] === b.headers['idempotency-key'], a.headers['idempotency-key'] === c.headers['idempotency-key'], /jane/.test(a.headers['idempotency-key'])], [true, false, false]);
 answer = 422;
